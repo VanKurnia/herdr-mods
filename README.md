@@ -65,8 +65,21 @@ still sends a literal prefix; drop `herdr-tui-prefix` if you want the key back.
 ## Keeping this repo in step
 
 The live Herdr home is the source of truth: edit there, commit here. The pre-commit hook runs
-`tools/sync-from-live.ps1` and stages **only** `mods/`, so a stray file shows up in `git status`
-instead of riding along unread. Activate it once per clone:
+`tools/sync-from-live.ps1` — the one sync tool used by **every** repo — and stages **only** `mods/`,
+so a stray file shows up in `git status` instead of riding along unread.
+
+The tool is config-driven: `sync.json` lists each repo, the paths it owns, and its excludes.
+That file is per machine and gitignored; `sync.example.json` is the tracked copy to copy from and
+edit when your checkouts live somewhere else:
+
+```sh
+cp sync.example.json sync.json      # then set each repo's "path"
+pwsh -File tools/sync-from-live.ps1 -Repo herdr-mods   # one repo
+pwsh -File tools/sync-from-live.ps1 -DryRun            # list changes, copy nothing
+```
+
+With no `sync.json`, the tool falls back to `sync.example.json` and says so. Activate the hook once
+per clone — `core.hooksPath` is local config, not a tracked file:
 
 ```sh
 git config core.hooksPath .githooks

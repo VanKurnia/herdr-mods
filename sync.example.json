@@ -1,0 +1,47 @@
+{
+  "_": "Which repo owns which paths in the live Herdr home. The home is the source of truth: this file says where each repo's files come from, so one tool can sync any of them. Paths are relative to this file; '~' is the user's home. Copy this file to sync.json (gitignored) and set your own paths.",
+  "herdrHome": "~/.config/herdr-app",
+  "repos": {
+    "herdr-mods": {
+      "path": ".",
+      "include": [
+        "mods/floating-gif",
+        "mods/herdr-filechanges",
+        "mods/herdr-media-pywal",
+        "mods/herdr-tui-prefix",
+        "mods/herdr-van",
+        "mods/media"
+      ],
+      "exclude": [
+        "**/jsconfig.json",
+        "**/gpui-kit.d.ts",
+        "**/*.error",
+        "**/__pycache__/**",
+        "**/vendor/**",
+        "**/target/**",
+        "**/play-cache/**"
+      ],
+      "pythonDeps": true
+    },
+    "herdr-van": {
+      "path": "../herdr-van",
+      "include": [
+        "layouts/herdr-van.json",
+        "themes/tokyo-night.json",
+        "backgrounds/tokyo-grid.png",
+        "programs.json",
+        { "path": "custom-icons", "files": ["*.svg", "*.png"] },
+        { "path": "custom-gif", "files": "*.gif" }
+      ],
+      "exclude": ["**/*.md", "**/play-cache/**"],
+      "rewrite": [
+        {
+          "file": "layouts/herdr-van.json",
+          "pattern": "\"image\"\\s*:\\s*\"backgrounds/pywal-[^\"]*\"",
+          "replace": "\"image\": \"backgrounds/tokyo-grid.png\"",
+          "why": "the pywal mod points the live layout at a wallpaper generated on this machine; the repo always names the base backdrop"
+        }
+      ]
+    }
+  }
+}

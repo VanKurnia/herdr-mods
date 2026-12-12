@@ -14,3 +14,6 @@ target/
 
 # Local scratch.
 .plans/
+
+# This machine's sync paths (see sync.example.json).
+sync.json
