@@ -17,3 +17,7 @@ target/
 
 # This machine's sync paths (see sync.example.json).
 sync.json
+
+# Per-machine mod settings: the repo carries only the .example.json templates.
+mods-config/*.json
+!mods-config/*.example.json

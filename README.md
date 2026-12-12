@@ -33,9 +33,18 @@ git clone https://github.com/VanKurnia/herdr-mods
 cp -r herdr-mods/mods/* ~/.config/herdr-app/mods/
 ```
 
+Each mod keeps its settings in `~/.config/herdr-app/mods-config/<mod>.json`. Those files are per
+machine and are not in this repo: `mods-config/` here carries one `*.example.json` per mod. Copy the
+ones you want and edit them — a mod whose file is missing just uses its defaults.
+
+```sh
+mkdir -p ~/.config/herdr-app/mods-config
+cd herdr-mods/mods-config
+for f in *.example.json; do cp "$f" ~/.config/herdr-app/mods-config/"${f%.example.json}.json"; done
+```
+
 Then add whatever the layout needs. Two of these mods need a key in `keys.json`; the layout repo's
 README carries the exact block:
-
 ```json
 {
   "global":   { "ctrl-b": "mod.open:herdr-tui-prefix" },

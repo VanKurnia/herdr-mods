@@ -1,0 +1,6 @@
+{
+  "_": "Copy to ~/.config/herdr-app/mods-config/floating-gif.json and edit. 'picked' names clips from ~/.config/herdr-app/custom-gif/; 'sizes' is the box each drawn clip got (w, h). The mod rewrites this file when you change things in its chooser.",
+  "on": false,
+  "picked": [],
+  "sizes": {}
+}
