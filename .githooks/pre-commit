@@ -1,9 +1,10 @@
 #!/bin/sh
-# Syncs the live Herdr home's mods into this repo, then stages exactly what the sync wrote.
-# The tool is shared by every repo: it reads sync.json and copies only the paths this repo owns.
+# Syncs the live Herdr home's mods into this repo, then stages exactly what the sync wrote: the mod
+# folders and the mods-config templates it regenerates. The tool is shared by every repo: it reads
+# sync.json and copies only the paths this repo owns.
 # Tracked so the rule is reviewable; activate once per clone with:
 #   git config core.hooksPath .githooks
 set -e
 repo="$(git rev-parse --show-toplevel)"
 pwsh -NoProfile -File "$repo/tools/sync-from-live.ps1" -Repo herdr-mods >/dev/null
-git add -A -- mods
+git add -A -- mods mods-config

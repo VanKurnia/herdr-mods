@@ -71,6 +71,19 @@ function Same-File([string]$a, [string]$b) {
   (Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash
 }
 
+# A reset block merged over the live document. An object merges key by key; an EMPTY object or array
+# clears its key (that is how a container of personal values is emptied, not merged); anything else
+# replaces. Both sides are hashtables (see the call site), so a missing key simply gets reset.
+function Merge-Reset($target, $reset) {
+  foreach ($k in @($reset.Keys)) {
+    $rv = $reset[$k]
+    if ($rv -is [hashtable] -and $rv.Count -eq 0) { $target[$k] = @{}; continue }
+    if ($rv -is [array] -and $rv.Count -eq 0) { $target[$k] = @(); continue }
+    if ($rv -is [hashtable] -and $target[$k] -is [hashtable]) { Merge-Reset $target[$k] $rv }
+    else { $target[$k] = $rv }
+  }
+}
+
 # Every mod declares its dependencies in a requirements.txt beside its code; they install into one
 # shared vendor/ in the home, which each Python entry point puts on sys.path. The manifests are found
 # recursively, so a new Python mod needs no edit here — only its manifest.
@@ -162,6 +175,35 @@ foreach ($name in $names) {
         if ($excludes | Where-Object { $_.IsMatch($repoRel) }) { return }
         if (!(Test-Path -LiteralPath (Join-Path $HerdrHome $repoRel))) { $extra.Add("- $repoRel") }
       }
+    }
+  }
+
+  # Config files: the live file is the schema, the repo gets a template. Each entry names the live
+  # file, the repo file to write, and the values to reset — so a new key the mod starts writing shows
+  # up in the template without this tool ever publishing a personal value.
+  foreach ($c in @($entry.config)) {
+    if (!$c -or !$c.from -or !$c.to) { continue }
+    $srcFile = Join-Path $HerdrHome $c.from
+    if (!(Test-Path -LiteralPath $srcFile)) { continue }
+    try { $doc = Get-Content -LiteralPath $srcFile -Raw | ConvertFrom-Json -AsHashtable } catch { continue }
+    if ($c.reset) {
+      $reset = $c.reset | ConvertTo-Json -Depth 20 | ConvertFrom-Json -AsHashtable
+      Merge-Reset $doc $reset
+    }
+
+    $out = [ordered]@{}
+    $note = if ($c.note) { $c.note } elseif ($doc.ContainsKey('_')) { $doc['_'] } else { $null }
+    if ($note) { $out['_'] = $note }
+    foreach ($k in @($doc.Keys | Where-Object { $_ -ne '_' } | Sort-Object)) { $out[$k] = $doc[$k] }
+    $text = (($out | ConvertTo-Json -Depth 20) -replace "`r`n", "`n").TrimEnd() + "`n"
+
+    $target = Join-Path $dest $c.to
+    if ((Test-Path -LiteralPath $target) -and ([IO.File]::ReadAllText($target) -eq $text)) { continue }
+    $changed.Add("= $($c.to) (config)")
+    if (!$DryRun) {
+      $dir = Split-Path $target -Parent
+      if (!(Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+      [IO.File]::WriteAllText($target, $text)
     }
   }
 

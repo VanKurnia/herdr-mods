@@ -12,6 +12,20 @@
         "mods/herdr-van",
         "mods/media"
       ],
+      "config": [
+        {
+          "from": "mods-config/floating-gif.json",
+          "to": "mods-config/floating-gif.example.json",
+          "note": "Copy to ~/.config/herdr-app/mods-config/floating-gif.json and edit. 'picked' names clips from ~/.config/herdr-app/custom-gif/; 'sizes' is the box each drawn clip got (w, h). The mod rewrites this file when you change things in its chooser.",
+          "reset": { "on": false, "picked": [], "sizes": {} }
+        },
+        {
+          "from": "mods-config/herdr-media-pywal.json",
+          "to": "mods-config/herdr-media-pywal.example.json",
+          "note": "Copy to ~/.config/herdr-app/mods-config/herdr-media-pywal.json and edit. The sticky off switch: true stops the colours following the cover until you turn it back on.",
+          "reset": { "disabled": false }
+        }
+      ],
       "exclude": [
         "**/jsconfig.json",
         "**/gpui-kit.d.ts",
@@ -32,6 +46,14 @@
         "programs.json",
         { "path": "custom-icons", "files": ["*.svg", "*.png"] },
         { "path": "custom-gif", "files": "*.gif" }
+      ],
+      "config": [
+        {
+          "from": "mods-config/herdr-van.json",
+          "to": "mods-config/herdr-van.example.json",
+          "note": "Copy to ~/.config/herdr-app/mods-config/herdr-van.json (same name, no .example) and edit. Empty brand name = this computer's username (else Herdr); any string pins it.",
+          "reset": { "brand": { "name": "" } }
+        }
       ],
       "exclude": ["**/*.md", "**/play-cache/**"],
       "rewrite": [

@@ -34,8 +34,14 @@ cp -r herdr-mods/mods/* ~/.config/herdr-app/mods/
 ```
 
 Each mod keeps its settings in `~/.config/herdr-app/mods-config/<mod>.json`. Those files are per
-machine and are not in this repo: `mods-config/` here carries one `*.example.json` per mod. Copy the
-ones you want and edit them — a mod whose file is missing just uses its defaults.
+machine and are not in this repo: `mods-config/` here carries one `*.example.json` for the two mods
+whose settings are theirs (`floating-gif`, `herdr-media-pywal`). The brand template,
+`herdr-van.example.json`, ships with the layout that shows it, not here. A mod whose file is missing
+uses its defaults.
+
+The templates are generated from the live file by the sync tool, with the personal values reset —
+edit the live `mods-config/<mod>.json` (or the example the tool falls back to in `sync.example.json`),
+not the committed template. A new key a mod starts writing shows up in the template on its own.
 
 ```sh
 mkdir -p ~/.config/herdr-app/mods-config
