@@ -74,35 +74,49 @@ function body(over = {}) {
 }
 
 // Serialised, so two quick changes cannot interleave into half a file, and the last one wins. A
-// failed write is swallowed: a config the user cannot save must not stop a clip from floating.
+// failed write must not stop a clip from floating, but it must not be silent either: a write that
+// quietly never landed is how a stale file resurrects a clip the person put away (see loadConfig).
 function save(over = {}) {
   if (checking()) return writing;
   writing = writing.then(async () => {
     try {
       await nfs.mkdir(dirPath(), { recursive: true });
       await nfs.writeFile(configPath(), `${JSON.stringify(body(over), null, 2)}\n`, "utf8");
-    } catch { /* next change writes the whole file again */ }
+    } catch (error) {
+      console.log(`floating-gif: config write failed: ${error?.message ?? error}`);
+    }
   });
   return writing;
 }
 
+// The pending write, for close(): a hide followed by a quit must reach the disk, or the next start
+// reads a file that still says the clip was out.
+export const flush = () => writing;
+
 // Read once, when the launcher starts, and mirror the file into shared() so the render needs no
-// await. With no file yet, what is already in shared() is written out: the move loses nothing.
+// await — but only where shared() has nothing to say. shared() is the session's live copy and the app
+// persists it across a restart, so it is the truth; the file is a mirror for hand edits and other
+// tools, and a stale mirror must never resurrect a clip the person put away. An edit made while the
+// mod runs still lands through the folder watcher (reloadConfig).
 export function loadConfig() {
   reading ??= (async () => {
     try {
       const text = await nfs.readFile(configPath(), "utf8");
       const cfg = JSON.parse(text);
-      if (typeof cfg?.on === "boolean") setShared(K_ON, cfg.on);
-      if (Array.isArray(cfg?.picked)) setShared(K_PICKED, cfg.picked.filter(isClip));
+      if (typeof cfg?.on === "boolean" && shared(K_ON) === undefined) setShared(K_ON, cfg.on);
+      if (Array.isArray(cfg?.picked) && shared(K_PICKED) === undefined) {
+        setShared(K_PICKED, cfg.picked.filter(isClip));
+      }
       const sizes = cfg?.sizes && typeof cfg.sizes === "object" ? cfg.sizes : {};
       for (const [file, box] of Object.entries(sizes)) {
         if (!isClip(file) || !box || typeof box !== "object") continue;
         sized.add(file);
-        setShared(sizeKey(file), box);
+        if (shared(sizeKey(file)) === undefined) setShared(sizeKey(file), box);
       }
       return true;
-    } catch {
+    } catch (error) {
+      // No file yet (or one we cannot read): mirror what this session already knows out to disk.
+      console.log(`floating-gif: config load: ${error?.message ?? error}`);
       await save();
       return false;
     }

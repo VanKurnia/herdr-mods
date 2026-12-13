@@ -1,7 +1,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, props, settings, window, checking, openOverlay, closeOverlay, nextCommand, shared, appHome, watchFolder } from "herdr";
-import { MOD, DIR, windowKey, sizeKey, on, setOn, picked, setPicked, sizeOf, setSize, listGifs, loadConfig, reloadConfig } from "./store.js";
+import { MOD, DIR, windowKey, sizeKey, on, setOn, picked, setPicked, sizeOf, setSize, listGifs, loadConfig, reloadConfig, flush } from "./store.js";
 import { ensurePlayback } from "./cache.js";
 import { chooser } from "./picker.js";
 
@@ -217,7 +217,11 @@ export default class FloatingGif extends View {
     this.closeSelf();
   }
 
-  async close(_cx) {}
+  async close(_cx) {
+    // The last write of a session (a hide, a resize) must be on disk before the app goes: the next
+    // start reads that file, and a write cut off at quit is what left a stale "on" behind.
+    await flush();
+  }
 
   begin(edges, event, cx) {
     cx.stop_propagation();
