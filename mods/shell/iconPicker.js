@@ -87,7 +87,7 @@ export default class IconPicker extends View {
           .on_click(() => this.pick(r))
           .child(r.art)
           .child(div().flex_1().truncate().child(r.label))
-          .when(r.checked, (el) => el.child(svg("mods/herdr-van/icons/check.svg").size(14).flex_none())))))
+          .when(r.checked, (el) => el.child(svg("mods/shell/icons/check.svg").size(14).flex_none())))))
       .child(div().px(4).text_size(11).text_color(t.dim)
         .child(props().names?.length ? "↑↓ then Enter · Esc close" : "No icons in custom-icons/"));
   }

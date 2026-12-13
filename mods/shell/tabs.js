@@ -189,7 +189,7 @@ export default class Tabs {
     if (!view) return false;
     let rows;
     try {
-      rows = JSON.parse((await exec("node", [`${appHome()}/mods/herdr-van/speedtail.js`, `--dir=${dir}`, "--n=400"], { timeout: 8000 })).stdout);
+      rows = JSON.parse((await exec("node", [`${appHome()}/mods/shell/speedtail.js`, `--dir=${dir}`, "--n=400"], { timeout: 8000 })).stdout);
     } catch {
       return false; // no node, no session in this folder yet, or a body cut short
     }
@@ -342,7 +342,7 @@ export default class Tabs {
         .on_mouse_down("right", () => openOverlay({ mod: OVERLAYS.tabMenu, kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }))
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
-        .when(c.status === "working", el => el.child(svg("mods/herdr-van/icons/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+        .when(c.status === "working", el => el.child(svg("mods/shell/icons/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])));
     };
     const w = window(), bar = sidebar(), lights = layout()?.traffic_lights;
@@ -353,8 +353,8 @@ export default class Tabs {
       : 0;
     // Windows draws its own style of X; everywhere else the flat one.
     const closeIcon = w?.platform === "windows"
-      ? svg("mods/herdr-van/icons/win-close.svg").size(16)
-      : svg("mods/herdr-van/icons/close.svg").size(13);
+      ? svg("mods/shell/icons/win-close.svg").size(16)
+      : svg("mods/shell/icons/close.svg").size(13);
     // No fill of its own, so the layout's backdrop shows through; only the active tab
     // and the hovered one are painted. No bottom border and no right padding: the
     // active tab's edge meets the pane's focus hairline, and the window button meets

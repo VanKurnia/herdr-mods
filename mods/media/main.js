@@ -15,12 +15,16 @@
 // This file is the view: the file protocol is state.js, the process lifecycle is
 // helper.js, the row's pixels are ui.js.
 
-import { View } from "gpui-kit";
-import { appHome, checking, layout, nextCommand, props, setShared, settings, theme, watchFolder, window, writeTextFile } from "herdr";
+import { View, div } from "gpui-kit";
+import { appHome, checking, layout, nextCommand, props, run, setShared, settings, shared, theme, watchFolder, window, writeTextFile } from "herdr";
 import { readText, writeFile } from "./state.js";
 import { backoffMs, startHelper, stopHelper } from "./helper.js";
 import { row, bandOf, artShape, HEAD_PAD } from "./ui.js";
 import { Sky } from "./sky.js";
+
+// The fade flag this panel reads: a mod's own folder is its module root, so the loader refuses a
+// shared `../<mod>/keys.js`, and the key is named here, as it is in the sibling that writes it.
+const FADE_KEY = "shell.mediafade";
 
 const COMPACT_PX = 160; // below this the row stops drawing the bars; the header and art still draw
 const REST_GAIN = 0.5; // the art's weight with no voice to follow: half way between floor and full
@@ -35,6 +39,9 @@ const MOTION_MS = 11; // the clock that advances the sky and asks for a repaint,
 // a repaint can only be asked for on a tick, so with 23 ms ticks this 33 ms gate threw every second tick
 // away and the row moved at 46 ms (21.7 fps). At 11 ms the gate is reached on its third tick (~30 fps).
 // It only moves and asks; the stream is still read once per analysis, at LEVELS_MS.
+const FADE_MS = 200; // the paper look's fade: the panel arrives and leaves on this clock
+const FADE_TICK_MS = 33; // the fade's own repaint clock, 30 fps, so a move is smooth without spamming
+const REST_H = 268; // the height the layout gives this panel, px: what a restart mid-move settles back to
 const BEAT_MS = 10000;
 const TICK_STALE_S = 15; // the helper ticks every second
 const LAUNCH_GRACE_MS = 10000; // a fresh helper needs a few seconds to import winrt and tick
@@ -116,7 +123,22 @@ export default class Media extends View {
     // What moves above the columns — sparks, peak caps, landings — has to outlive a render, so it
     // lives here rather than in ui.js.
     this.sky = new Sky();
+    // The look is the layout's props word, never its name: the paper look fades this panel on the
+    // same clock its height moves, and settles that height at start; the plain look draws exactly
+    // what it always drew.
+    this.lk = props()?.look === "paper";
+    this.fade = 1; // 0..1, by the clock (see fadeTick)
+    this.fadeTarget = undefined;
+    this.fadeFrom = 1;
+    this.fadeAt = 0;
     if (checking()) return;
+    // The paper look animates this panel's height, so a restart in the middle of a move would come
+    // back at the half height it was left on: settle it. Never while it is hidden — that would undo
+    // a close in progress. The node id is the layout's, and it arrives in props.
+    const block = props()?.block;
+    if (this.lk && block && !this.hidden()) {
+      cx.timer.after(120, () => run("layout.resize", { id: block, px: REST_H }));
+    }
     this.parked = this.hidden();
     if (!this.parked) this.spawnHelper(cx);
     this.read(cx); // a reload starts on an empty payload; a settled track writes nothing
@@ -143,6 +165,8 @@ export default class Media extends View {
       this.requestFrame(cx);
     });
     cx.timer.every(BEAT_MS, (cx) => this.beat(cx));
+    // The fade's clock, only under the paper look: the plain one has no fade to move.
+    if (this.lk) cx.timer.every(FADE_TICK_MS, (cx) => this.fadeTick(cx));
     // Parking follows the layout, and a hidden copy keeps its timers: this tick is what starts the
     // helper again once the row is shown. It also publishes the footer's transport, which cannot read
     // this mod's payload.
@@ -512,6 +536,38 @@ export default class Media extends View {
     cx.notify();
   }
 
+  // Called from render; it only reads the flag and starts the clock if the target changed. The
+  // ticks themselves live in init (fadeTick).
+  syncFade() {
+    const want = shared(FADE_KEY) === 0 ? 0 : 1;
+    if (want === (this.fadeTarget ?? 1)) return;
+    this.fadeTarget = want;
+    this.fadeFrom = this.fade;
+    this.fadeAt = Date.now();
+  }
+
+  // One clock for the fade, registered in init so a reload cannot strand it: it redraws only while
+  // there is a move left to make, and issues no host call, so no render is interrupted by it.
+  fadeTick(cx) {
+    if (this.fadeTarget === undefined || this.fade === this.fadeTarget) return;
+    const p = Math.min(1, (Date.now() - this.fadeAt) / FADE_MS);
+    this.fade = this.fadeFrom + (this.fadeTarget - this.fadeFrom) * p;
+    if (p >= 1) this.fade = this.fadeTarget;
+    cx.notify();
+  }
+
+  // The footer's claim ("the pointer is in the footer's area") is the shell mod's: the name lives
+  // in mods/shell/keys.js (FOOTER = "shell.footer"), and a mod's own folder is its module root, so
+  // it cannot be imported here and is spelled instead — the same literal mods/tabbar/main.js:457
+  // writes. This panel sits directly above that footer, so a pointer arriving here has left the
+  // footer's band: release the claim, as the lists above do, or the footer would stay open under a
+  // panel nobody is pointing at. Called from the row's hover, which is the surface this panel's
+  // pointer arrives on (a parent's move handler never fires: a child's hitbox takes it first).
+  releaseFooter() {
+    if (!this.lk) return; // the plain look's footer is a row of the layout, with no claim to hold
+    if (shared("shell.footer") !== false) setShared("shell.footer", false);
+  }
+
   render(_cx) {
     const t = theme();
     const session = Boolean(this.state?.session);
@@ -536,7 +592,7 @@ export default class Media extends View {
     // Only the dependency case has an action worth carrying; the others are already sentences.
     const hint = offline && this.why === "no-deps" ? PIP : "";
 
-    return row({
+    const view = row({
       t,
       offline,
       playing,
@@ -554,6 +610,9 @@ export default class Media extends View {
       height: this.height,
       sky: this.sky,
       onHover: (on, cx) => {
+        // The pointer is on this panel, which sits above the footer: the footer's claim cannot be
+        // held by anything while the pointer is here (see releaseFooter).
+        if (on) this.releaseFooter();
         if (on === this.hovered) return;
         this.hovered = on;
         cx.notify();
@@ -575,6 +634,10 @@ export default class Media extends View {
         cx.notify();
       },
     });
+    if (!this.lk) return view;
+    this.syncFade();
+    // The paper look fades this panel in and out on the clock its height moves.
+    return div().size_full().opacity(this.fade).child(view);
   }
 
   async close(_cx) {

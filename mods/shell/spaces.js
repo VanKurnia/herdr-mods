@@ -4,11 +4,13 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, notify } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, notify, settings, props } from "herdr";
 import { avatar, folderName, framed, hidden, nameLine, narrow, place, spaceAvatar, spaceColors, spaceFill, spaceIcons, icon, leadingEmoji, sectionTitle, treeLines } from "./lib.js";
 import { readDoc, snapshotDoc, saveSpace, saveAuto, adoptNames, signature, list, writeList, liveRecords, MODE, dropRecord, openWorkspace } from "./workspace.js";
 import { procsOf, liveByAddress, syncProcs, stopProc, forgetProc, rerunProc } from "./runner.js";
 import { listIcons, pickerHeight } from "./iconPicker.js";
+import { lookOf } from "./looks.js";
+import { ANIM, FOOTER, SPACES_FADE, SPACES_H } from "./keys.js";
 
 // A space card carries no state of its own: the agents list is where a person reads
 // who is working, waiting or finished.
@@ -30,9 +32,13 @@ const rowButton = (t, id, glyph, tip, on, color = t.dim) => h_flex().id(id).size
   .tooltip(tip)
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
   .on_click((_e, cx) => { cx.stop_propagation(); on(cx); })
-  .child(svg(`mods/herdr-van/icons/${glyph}.svg`).size(12));
+  .child(svg(`mods/shell/icons/${glyph}.svg`).size(12));
 // A runner row's key, read by the row itself and by its card's hover union.
 const runnerKey = (rec) => `runner-${rec.id}`;
+// The fade a look with `fadeSpaces` puts on this panel: the brand slides the block's height
+// when it is switched off and on, so the panels below follow instead of jumping, and the panel
+// fades on the same clock while it goes. One tick every 33ms redraws only while that is in flight.
+const FADE_MS = 200;
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
@@ -71,6 +77,14 @@ export default class Spaces {
     // the sidebar. See pointAt().
     this.pointed_on = { section: false, header: false, list: false };
     this.machines = [];
+    // The panel's own fade, and the height it rests at while a slide has it (see syncFade and
+    // the footer's height protocol in chrome.js). A look that does not fade keeps 1 and never
+    // reports, so the clock below is the only cost it pays.
+    this.fade = 1;
+    this.fadeTarget = 1;
+    this.fadeFrom = 1;
+    this.fadeAt = 0;
+    cx.timer.every(33, (cx) => this.fadeTick(cx));
     // A damaged value is dropped rather than thrown: losing the folded machines is cheap, losing
     // the sidebar is not.
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
@@ -85,6 +99,25 @@ export default class Spaces {
     // Brings the process records up to date with the core; it writes shared state
     // only when something changed, and that write is what redraws the rows.
     cx.timer.every(2000, (cx) => { if (hidden()) return; cx.spawn(() => syncProcs()); });
+  }
+
+  // The section's fade target, read from the shared state the brand writes when it slides this
+  // panel: 0 while the block is going, 1 while it is there. Only a look with `fadeSpaces` takes
+  // part — the plain one shows and hides the block at once, so nothing ever asks it to fade.
+  syncFade() {
+    const want = lookOf(props()).fadeSpaces ? (shared(SPACES_FADE) === 0 ? 0 : 1) : 1;
+    if (want === this.fadeTarget) return;
+    this.fadeFrom = this.fade;
+    this.fadeAt = Date.now();
+    this.fadeTarget = want;
+  }
+
+  fadeTick(cx) {
+    if (this.fade === this.fadeTarget) return;
+    const p = Math.min(1, (Date.now() - this.fadeAt) / FADE_MS);
+    this.fade = this.fadeFrom + (this.fadeTarget - this.fadeFrom) * p;
+    if (p >= 1) this.fade = this.fadeTarget;
+    cx.notify();
   }
 
   // Hover, as the section needs it. A hover reaches an element through the hitboxes over it, and
@@ -317,7 +350,7 @@ export default class Spaces {
   }
 
   menu(w) {
-    openOverlay({ mod: "herdr-van", props: { part: "spaceMenu", space: w.id }, kind: "popup", width: 224, frame: "none" });
+    openOverlay({ mod: "shell", props: { part: "spaceMenu", space: w.id }, kind: "popup", width: 224, frame: "none" });
   }
 
   // Spaces in order, each worktree space moved under its main checkout's.
@@ -378,17 +411,17 @@ export default class Spaces {
           localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
           cx.notify();
         })
-        .child(svg(`mods/herdr-van/icons/${m ? "server" : "monitor"}.svg`).size(13).flex_none())
+        .child(svg(`mods/shell/icons/${m ? "server" : "monitor"}.svg`).size(13).flex_none())
         .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
           .when(!connected, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", m ? { machine: m } : {}); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
-          .child(svg(`mods/herdr-van/icons/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
+          .child(svg(`mods/shell/icons/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7)
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", m ? { machine: m } : {}))
-        .child(svg("mods/herdr-van/icons/plus.svg").size(12)).when(!collapsed, el => el.child("New space there"));
+        .child(svg("mods/shell/icons/plus.svg").size(12)).when(!collapsed, el => el.child("New space there"));
       out.push(head);
       if (folded) continue;
       if (mine.length) mine.forEach(draw);
@@ -485,7 +518,7 @@ export default class Spaces {
           // The space's own icon, or its letter, or a branch for a worktree.
           .child(framed(t, tree
             ? div().w(32).h(32).flex().items_center().justify_center()
-              .child(svg("mods/herdr-van/icons/branch.svg").size(14).text_color(t.dim))
+              .child(svg("mods/shell/icons/branch.svg").size(14).text_color(t.dim))
             : spaceAvatar(t, w, this.icons, 32)))
           .child(
             v_flex()
@@ -554,11 +587,11 @@ export default class Spaces {
         .child(treeLines(t, [last ? "└" : "├"], 18).mr(5))
         .when(pic, (el) => el.child(div().mr(6).child(pic)))
         .child(div().flex_1().truncate().text_color(t.muted).child(rec.name))
-        .when(term, (el) => el.child(svg("mods/herdr-van/icons/spinner.svg").size(11).flex_none().text_color(color).spin(900)))
-        .when(!term, (el) => el.child(svg(`mods/herdr-van/icons/${glyph}.svg`).size(11).flex_none().text_color(color)))
+        .when(term, (el) => el.child(svg("mods/shell/icons/spinner.svg").size(11).flex_none().text_color(color).spin(900)))
+        .when(!term, (el) => el.child(svg(`mods/shell/icons/${glyph}.svg`).size(11).flex_none().text_color(color)))
         .when(this.hoverSub === key, (el) => el.child(h_flex().gap(2).items_center()
           .child(rowButton(t, `runner-rename-${rec.id}`, "square-pen", "Rename", (cx) => {
-            openOverlay({ mod: "herdr-van", props: { part: "runner", space: w.id, id: rec.id }, kind: "dialog", width: 380, frame: "none" });
+            openOverlay({ mod: "shell", props: { part: "runner", space: w.id, id: rec.id }, kind: "dialog", width: 380, frame: "none" });
             this.clearHover(cx);
           }))
           .when(!term, (row) => row.child(rowButton(t, `runner-rerun-${rec.id}`, "refresh", "Run it again", (cx) => { rerunProc(rec); this.clearHover(cx); }, t.ansi11)))
@@ -577,7 +610,7 @@ export default class Spaces {
     // Inside the list's px(8), so px(2) puts the title on the sidebar's own 10, level with the
     // section titles above it.
     const head = h_flex().id("workspace-head").h(24).flex_none().px(2).items_center().text_color(t.accent)
-      .child(collapsed ? "" : sectionTitle(t, { label: "Saved", tone: t.accent, icon: "mods/herdr-van/icons/floppy.svg" }));
+      .child(collapsed ? "" : sectionTitle(t, { label: "Saved", tone: t.accent, icon: "mods/shell/icons/floppy.svg" }));
     // A stored workspace says only its name: it is not running, so there is nothing true to put
     // beside it. One saved before names came from spaces() carries none, so its folder stands in.
     const stored = (r) => r.name || folderName(r.folder);
@@ -637,7 +670,7 @@ export default class Spaces {
     cx.spawn(async () => {
       try {
         const names = await listIcons();
-        openOverlay({ mod: "herdr-van", props: { part: "icon", space, record, name, icon, fill, names }, kind: "dialog", width: 300, height: pickerHeight(names), frame: "none" });
+        openOverlay({ mod: "shell", props: { part: "icon", space, record, name, icon, fill, names }, kind: "dialog", width: 300, height: pickerHeight(names), frame: "none" });
       } catch (e) {
         notify({ title: "Could not read custom-icons", body: String(e?.message ?? e), level: "error" });
       }
@@ -673,6 +706,7 @@ export default class Spaces {
 
   render() {
     const t = theme();
+    const look = lookOf(props());
     const collapsed = narrow();
     const sp = spaces();
     // One scan for the live terminals, before grouped.
@@ -699,7 +733,7 @@ export default class Spaces {
       .hover(s => s.bg(t.hover).text_color(t.foreground))
       .tooltip(mode === "all" ? "Showing saved workspaces" : "Showing open spaces")
       .on_click(() => setShared(MODE, mode === "all" ? "active" : "all"))
-      .child(svg("mods/herdr-van/icons/layers.svg").size(13));
+      .child(svg("mods/shell/icons/layers.svg").size(13));
     const list = this.grouped(t, collapsed);
     // Bring the active space into view when it, or its place in the list, changes; a row already
     // in view stays put.
@@ -709,7 +743,25 @@ export default class Spaces {
       this.revealedAt = this.activeAt;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
+    // The panel's fade follows the shared target the brand sets while it slides this block. Read
+    // here, once per render, so the branch below is the only one that carries it.
+    if (look.fadeSpaces) this.syncFade();
     return v_flex().id("sidebar-spaces").size_full().min_h(0).text_size(13)
+      // The look that fades this panel also has its height slid by the brand's animator, which
+      // needs to know how tall the panel is at rest, and is the one where a pointer here has to
+      // release the footer below. The other look draws the panel as a row of the layout and
+      // shows it whole, so it asks the clock for nothing.
+      .when(look.fadeSpaces, (el) => el.opacity(this.fade)
+        // Only the resting height is worth reporting: during a slide the panel is mid-way, and
+        // the next 'show' would then animate back to that half height.
+        .on_size_change((size) => {
+          if (this.fade !== 1 || shared(ANIM)) return;
+          const h = Math.round(size.height / settings().zoom);
+          if (h > 0 && shared(SPACES_H) !== h) setShared(SPACES_H, h);
+        })
+        // The footer panel at the bottom closes when the pointer leaves it, and this section is
+        // far above it: a pointer here means it is not on that panel.
+        .on_mouse_move(() => { if (shared(FOOTER) === true) setShared(FOOTER, false); }))
       .hover(s => s) // a hitbox, so the section can report the pointer: see pointAt()
       .on_hover((on, cx) => this.pointAt("section", on, cx))
       .child(h_flex().h(31).pl(10).pr(10).items_center().text_color(t.accent)
@@ -718,7 +770,7 @@ export default class Spaces {
         .when(!collapsed, el => el.child(sectionTitle(t, {
           label: "Spaces",
           tone: t.accent,
-          icon: "mods/herdr-van/icons/monitor.svg",
+          icon: "mods/shell/icons/monitor.svg",
           right: this.pointed() ? h_flex().gap(4).items_center().child(modeBtn).child(add) : null,
         }))))
       .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)

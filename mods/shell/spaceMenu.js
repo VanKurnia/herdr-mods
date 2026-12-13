@@ -20,7 +20,7 @@ export default class SpaceMenu extends View {
     const live = liveByAddress();
     const running = procsOf(space).filter((r) => live.has(r.address));
     const rows = [
-      { icon: "terminal", label: "Run a process…", pick: () => openOverlay({ mod: "herdr-van", props: { part: "runner", space }, kind: "dialog", width: 460, frame: "none" }) },
+      { icon: "terminal", label: "Run a process…", pick: () => openOverlay({ mod: "shell", props: { part: "runner", space }, kind: "dialog", width: 460, frame: "none" }) },
       ...(running.length ? [{
         icon: "x",
         rule: true,

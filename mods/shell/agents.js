@@ -5,9 +5,11 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props } from "herdr";
-import { hidden, narrow, icon, menuCard, spaceColors, spaceFill, sectionTitle, treeLines } from "./lib.js";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, settings } from "herdr";
+import { hidden, narrow, icon, menuCard, spaceColors, spaceFill, sectionTitle, treeLines, findBlock } from "./lib.js";
 import { armed } from "./links.js";
+import { lookOf } from "./looks.js";
+import { FOOTER } from "./keys.js";
 
 // Drops the status glyph, spinner and separator an agent puts before its title, and Codex's
 // `[ ! ]` mark; stops at an opening bracket so a bracketed title keeps it, and keeps a
@@ -97,6 +99,18 @@ export default class Agents {
     this.folded = new Set();
     this.scroll = ScrollHandle.new();
     this.scrolled = null; // the row last revealed
+    // Whether this look takes part in the footer's height protocol (looks.js `fadeSpaces`, and
+    // the clock in chrome.js): the one that draws each panel as a card of its own slides it away
+    // when the pointer leaves, and this section is what sees the pointer over the strip the
+    // footer leaves behind. The plain look's footer is a row of the layout, always there, so
+    // nothing here claims or releases it. Read once per render; this is the default until then.
+    this.paper = false;
+    this.listH = 0;
+    // The two surfaces that can hold the pointer over the footer's area. Kept apart because
+    // moving from one to the other releases one before the other takes over: a single flag
+    // would be cleared on the way.
+    this.inListFoot = false;
+    this.inStrip = false;
     this.headHover = false; // the pointer on the section's own header
     // The surfaces the pointer can be on inside this section, each reporting its own hover; the
     // header's sort button shows while any of them holds it. See pointAt().
@@ -179,7 +193,7 @@ export default class Agents {
 
   // Right-click on an agent or sub-agent row: the same popup either way.
   menu(address) {
-    openOverlay({ mod: "herdr-van", kind: "popup", width: 220, props: { menu: "row", address } });
+    openOverlay({ mod: "shell", kind: "popup", width: 220, props: { menu: "row", address } });
   }
 
   // One row's options, shaped like the tab bar's menu. A name beats what the agent calls itself.
@@ -198,7 +212,7 @@ export default class Agents {
       : { label: "Kill terminal", icon: "x", rule: true, command: "terminal.kill", args: { terminal: addr } });
     return this.popup(t, name || ownTitle(addr), rows, (i) => {
       closeOverlay(props().overlay);
-      if (rows[i].rename) openOverlay({ mod: "herdr-van", kind: "popup", width: 280, props: { menu: "name", address: addr, name: name ?? "" } });
+      if (rows[i].rename) openOverlay({ mod: "shell", kind: "popup", width: 280, props: { menu: "name", address: addr, name: name ?? "" } });
       else run(rows[i].command, rows[i].args);
     });
   }
@@ -247,6 +261,38 @@ export default class Agents {
     else run("terminal.peek", { terminal: address });
   }
 
+  // The footer's area, from this section's point of view: the bottom of the section plus the
+  // collapsed footer's own place below it. Measured against this element's box, so it works from
+  // window-wide moves too — which is what releases the footer when the pointer leaves to the right.
+  settle() {
+    if (!this.paper) return;
+    // Only the sidebar's bottom-most panel arms the footer. When the media panel is shown it
+    // sits below this one and does that job, so nothing here claims.
+    if (findBlock("media")?.hidden !== true) {
+      if (shared(FOOTER) === true) setShared(FOOTER, false);
+      return;
+    }
+    const on = this.inListFoot || this.inStrip;
+    const held = shared(FOOTER) === true;
+    // While the panel is out it holds the claim itself: opening it shrinks this section, which
+    // drops the pointer out of the strip and would otherwise clear the claim, close the panel,
+    // and have this section grow back under the pointer — open, close, open. Only a real leave
+    // ends it.
+    if (!on && held) return;
+    if (on !== held) setShared(FOOTER, on);
+  }
+
+  // The list knows when the pointer is over *it* rather than the panel: any point above its
+  // foot is above the footer too, so the claim can be dropped there however the footer itself
+  // reports.
+  settleFromList(y, h) {
+    this.inListFoot = h > 0 && y > h - 34;
+    this.inStrip = false;
+    if (this.inListFoot) { this.settle(); return; }
+    if (findBlock("media")?.hidden !== true) return;
+    if (shared(FOOTER) === true) setShared(FOOTER, false);
+  }
+
   subRow(t, s, shown, compact, spine) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
@@ -286,7 +332,7 @@ export default class Agents {
   // compact: a ! for blocked where a header already says "Needs you".
   status(t, a, compact) {
     const color = t[a.status] ?? t.dim;
-    if (a.status === "working") return svg("mods/herdr-van/icons/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
+    if (a.status === "working") return svg("mods/shell/icons/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
     if (a.status === "blocked" && compact) return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
     if (a.status === "blocked") return div().flex_none().px(6).h(18).rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
     // Idle says nothing: a standby agent doesn't ask for attention. The same 13 px is kept
@@ -317,6 +363,11 @@ export default class Agents {
     if (menu === "row") return this.agentMenu(t);
     if (menu === "name") return this.agentRename(t);
     const collapsed = narrow();
+    // The list protocol's one token, read once: the look that slides its panels and fades its
+    // lists also claims the footer's height (see settle), draws a group in a single accent tone
+    // with its own mark, and fits its header to a panel that has a border of its own.
+    this.paper = lookOf(props()).fadeSpaces;
+    const paper = this.paper;
     const sort = sortOf();
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
@@ -392,7 +443,7 @@ export default class Agents {
           open ? this.folded.add(a.address) : this.folded.delete(a.address);
           cx.notify();
         })
-        .child(svg(`mods/herdr-van/icons/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
+        .child(svg(`mods/shell/icons/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
         .when(!open, (el) => el.child(String(subs.length)));
     };
 
@@ -453,7 +504,7 @@ export default class Agents {
           this.hovered = null;
           cx.notify();
         })
-        .child(svg(`mods/herdr-van/icons/${glyph}.svg`).size(12));
+        .child(svg(`mods/shell/icons/${glyph}.svg`).size(12));
       const pin = tool(
         "pin",
         isPinned ? "pin-off" : "pin",
@@ -467,6 +518,9 @@ export default class Agents {
         .id(`ag-${a.address}`)
         .flex_none()
         .h(30)
+        // A move over any row says the pointer is above the footer panel — the rows are the
+        // deepest hit element, so this list's own handler never sees these moves.
+        .when(paper, (el) => el.on_mouse_move(() => { if (shared(FOOTER) === true) setShared(FOOTER, false); }))
         .rounded_r(9)
         .overflow_hidden()
         .cursor_pointer()
@@ -552,16 +606,23 @@ export default class Agents {
     const header = (g) => {
       const open = !this.folded.has(g.id);
       const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
-      const tone = g.space ? spaceFill(t, { id: g.space }) : t[g.status] ?? t.dim;
+      // One colour for the whole list, taken from the theme, instead of a hue per space: the
+      // grouping is already said by the header's name and the spine on its rows, so the palette
+      // need not carry it too. The other look keeps a space's own colour.
+      const tone = paper ? t.accent : g.space ? spaceFill(t, { id: g.space }) : t[g.status] ?? t.dim;
       return h_flex()
         .id(g.id)
-        .px(8)
+        // The list under the section title already insets its children by 8px, so 2 here makes a
+        // group's mark start on the same line as the section's own robot icon (10px), and the
+        // names follow. The other look keeps its 8.
+        .px(paper ? 2 : 8)
         .pt(10)
         .pb(4)
         .flex_none()
         .items_center()
         .cursor_pointer()
         .text_color(tone)
+        .when(paper, (el) => el.on_mouse_move(() => { if (shared(FOOTER) === true) setShared(FOOTER, false); }))
         .hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => {
           open ? this.folded.add(g.id) : this.folded.delete(g.id);
@@ -570,19 +631,23 @@ export default class Agents {
         .child(sectionTitle(t, {
           label: g.label || "",
           tone,
+          // The same 14px mark and the same 6px gap the AGENTS title uses, so a group's name
+          // starts exactly where the section's name does. The other look draws a plain dot.
+          ...(paper ? { icon: "mods/shell/icons/striped-mark.svg" } : {}),
           right: h_flex().gap(6).items_center()
             .child(div().text_color(t.dim).child(String(g.members.length)))
             .when(!open, (el) => el
               .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
-              .child(svg("mods/herdr-van/icons/chevron-right.svg").size(11).flex_none().text_color(t.dim))),
+              .child(svg("mods/shell/icons/chevron-right.svg").size(11).flex_none().text_color(t.dim))),
         }));
     };
     const rows = [];
     let at = -1; // the row the focused agent itself stands on — a sub-agent has one of its own
     const add = (a, i) => {
       const subs = collapsed ? [] : this.tree(kidsOf, a.address);
-      // The space's own colour, on the row and, dimmer, on the sub-agents under it.
-      const spine = spaceFill(t, { id: a.space });
+      // A space's own colour, on the row and, dimmer, on the sub-agents under it — or, in a look
+      // that draws one accent through the list, that same accent (see the header's tone).
+      const spine = paper ? t.accent : spaceFill(t, { id: a.space });
       if (at < 0 && a.address === shown) at = rows.length;
       rows.push(row(a, i, subs, spine));
       if (this.folded.has(a.address)) return;
@@ -606,9 +671,10 @@ export default class Agents {
       .size_full()
       .min_h(0)
       // The line above belongs to the header: it shows while the pointer is on that header, so
-      // the two sections read as one until the person reaches for the agents one.
-      .border_t(1)
-      .border_color(this.headHover ? t.border : "#00000000")
+      // the two sections read as one until the person reaches for the agents one. A look whose
+      // panels already have a 2px border of their own has no field for it — there the line only
+      // made the top edge look thicker on hover — so it is drawn for the other look alone.
+      .when(!paper, (el) => el.border_t(1).border_color(this.headHover ? t.border : "#00000000"))
       .text_size(13)
       .hover(s => s) // a hitbox, so the section can report the pointer: see pointAt()
       .on_hover((on, cx) => this.pointAt("section", on, cx))
@@ -616,30 +682,33 @@ export default class Agents {
         el.child(
           h_flex()
             .px(10)
-            .h(41)
-            .pt(14)
-            .pb(5)
+            // The other look hung this title 14px below a 41px row, which suited a panel with no
+            // border of its own. A panel with a 2px border needs the same line with less air.
+            .h(paper ? 33 : 41)
+            .pt(paper ? 7 : 14)
+            .pb(paper ? 6 : 5)
             .flex_none()
             .items_center()
             .text_color(t.accent)
             .hover(s => s) // a hitbox, so the header can report the pointer: see pointAt()
             .on_hover((on, cx) => {
-              this.headHover = on;
+              // The rule above the rows follows this header's hover in the look that draws it.
+              if (!paper) this.headHover = on;
               this.pointAt("header", on, cx);
               cx.notify();
             })
             .child(sectionTitle(t, {
               label: "Agents",
               tone: t.accent,
-              icon: "mods/herdr-van/icons/robot.svg",
+              icon: "mods/shell/icons/robot.svg",
               right: this.pointed() ? div()
                 .id("ag-sort")
                 .text_size(11)
                 .text_color(t.dim)
                 .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "herdr-van", kind: "popup", width: 200, height: 140, props: { menu: "sort" } }))
+                .on_click(() => openOverlay({ mod: "shell", kind: "popup", width: 200, height: 140, props: { menu: "sort" } }))
                 .tooltip(`Sort agents: ${sort.label}`)
-                .child(svg(`mods/herdr-van/icons/${sort.icon}.svg`).size(14)) : null,
+                .child(svg(`mods/shell/icons/${sort.icon}.svg`).size(14)) : null,
             })),
         ),
       )
@@ -648,7 +717,21 @@ export default class Agents {
       )
       .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         .hover(s => s) // a hitbox, so the list can report the pointer: see pointAt()
-        .on_hover((on, cx) => this.pointAt("list", on, cx))
+        // Leaving the list — to the right into the terminal included — releases the footer;
+        // staying in it claims the foot's own strip. The section's hover is not used for this:
+        // it flickers as children take and release the pointer.
+        .on_hover((on, cx) => {
+          this.pointAt("list", on, cx);
+          if (!paper) return;
+          this.inListFoot = on && this.inListFoot;
+          this.settle();
+        })
+        // The section's own on_mouse_move never fires — a child's hitbox takes the pointer first —
+        // so the zone is read where the pointer actually lands: this list's foot, and the strip
+        // under it.
+        .when(paper, (el) => el
+          .on_size_change((size) => { this.listH = size.height / settings().zoom; })
+          .on_mouse_move((e) => { if (this.listH) this.settleFromList(e.local_position.y / settings().zoom, this.listH); }))
         .children(rows))
       // A strip under the list: the rail's prefix indicator, the option glyph in accent
       // while a prefix waits and nothing otherwise. The brand row at the top carries
@@ -659,8 +742,15 @@ export default class Agents {
           .h(28)
           .items_center()
           .justify_center()
+          // Pointer state is tracked per element id, and a hitbox is what makes the element
+          // report at all: without `.hover(s => s)` this strip is painted but never told about
+          // the pointer. A look with no footer to claim leaves it a plain strip.
+          .when(paper, (el) => el
+            .hover((s) => s)
+            .on_hover((on) => { this.inStrip = on; this.settle(); })
+            .on_mouse_move(() => { this.inStrip = true; this.inListFoot = false; this.settle(); }))
           .when(collapsed && armed(), (el) =>
-            el.child(svg("mods/herdr-van/icons/option.svg").size(14).text_color(t.accent)),
+            el.child(svg("mods/shell/icons/option.svg").size(14).text_color(t.accent)),
           ),
       );
   }

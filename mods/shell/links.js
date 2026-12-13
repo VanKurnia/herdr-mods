@@ -1,4 +1,4 @@
-// The names that belong to other mods, in one place: this is the only file in herdr-van that may
+// The names that belong to other mods, in one place: this is the only file in shell that may
 // name another mod's assets, commands or state. A part that needs a missing counterpart hides itself
 // instead of throwing.
 import { shared } from "herdr";

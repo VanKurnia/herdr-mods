@@ -9,8 +9,9 @@
         "mods/herdr-filechanges",
         "mods/herdr-media-pywal",
         "mods/herdr-tui-prefix",
-        "mods/herdr-van",
-        "mods/media"
+        "mods/shell",
+        "mods/media",
+        "mods/tabbar", "mods/panehead"
       ],
       "config": [
         {
@@ -49,9 +50,9 @@
       ],
       "config": [
         {
-          "from": "mods-config/herdr-van.json",
-          "to": "mods-config/herdr-van.example.json",
-          "note": "Copy to ~/.config/herdr-app/mods-config/herdr-van.json (same name, no .example) and edit. Empty brand name = this computer's username (else Herdr); any string pins it.",
+          "from": "mods-config/shell.json",
+          "to": "mods-config/shell.example.json",
+          "note": "Copy to ~/.config/herdr-app/mods-config/shell.json (same name, no .example) and edit. Empty brand name = this computer's username (else Herdr); any string pins it.",
           "reset": { "brand": { "name": "" } }
         }
       ],
@@ -64,6 +65,11 @@
           "why": "the pywal mod points the live layout at a wallpaper generated on this machine; the repo always names the base backdrop"
         }
       ]
+    },
+    "herdr-manga": {
+      "path": "../herdr-manga",
+      "include": ["layouts/herdr-manga.json", "themes/herdr-manga.json"],
+      "exclude": ["**/*.md"]
     }
   }
 }

@@ -1,7 +1,8 @@
 # herdr-mods
 
-The mods the [herdr-van](https://github.com/VanKurnia/herdr-van) layout is built from, kept in one
-repo so more than one layout can use them.
+The mods the [herdr-van](https://github.com/VanKurnia/herdr-van) and
+[herdr-manga](https://github.com/VanKurnia/herdr-manga) layouts are built from, kept in one repo so
+more than one layout can use them.
 
 A layout is the look: `layouts/`, themes, backgrounds, icons and clips. These are the programs that
 draw inside it. The two repos are independent — neither imports the other; a layout names a mod by
@@ -11,12 +12,16 @@ folder name, and the mod has to be installed in the Herdr home for that name to 
 
 | Mod | What it does |
 |---|---|
-| `herdr-van` | the window chrome: brand row, spaces list, agents list, tab bar, footer, pane header, the jump list, the runner form, the space menu and the icon picker — eleven parts, one folder |
+| `shell` | the window chrome, nine parts in one folder: brand row, spaces list, agents list, tab bar (`tabs.js`, with its tok/s band — the fixed-length `SLOTS`/`BUCKET_MS` slices fed by `speedtail.js` from pi's own session log), footer, the jump list, the runner form, the space menu and the icon picker. Every part takes a look by name — `look: "plain"` or `"paper"` — so one folder draws two layouts |
+| `tabbar` | the manga tab strip: a card per tab on its own hard-offset block, a close button per tab on hover, drag-anywhere strip scrolling with a popup listing the tabs scrolled out of view, `+`, a window-close button where the system draws no window buttons, a restore-sidebar button that follows `sidebar_button`'s rail/hide, each space's remembered Files/Changes panel, and its own `preview.svg` |
+| `panehead` | a pane's header: program icon, agent name or terminal title, folder, branch, status, and split / zoom / close on hover — the `plain` look carries the Pi-Changes button, the `paper` one takes the program's own background |
 | `media` | the now-playing row: cover art, title, artist, a live spectrum; publishes what plays for other mods |
 | `herdr-media-pywal` | follows the cover: turns it into a wallpaper and a theme, and keeps GlazeWM's borders in the same palette |
 | `floating-gif` | floats clips from `custom-gif/` as small always-on-top windows |
 | `herdr-filechanges` | the Pi Changes panel: files a pi session touched, in the pane header's button |
 | `herdr-tui-prefix` | the Herdr TUI's `Ctrl+B` prefix inside the app, plus `prefix+g` (jump) and `prefix+r` (run a process) |
+
+The two tab bars stay separate: they are two designs, not one design twice — `tabbar` alone owns the per-tab close, the strip's scrolling and the `sidebar_button` rail/hide, and `shell`'s `tabs` alone owns the tok/s band, so merging them would mean the union of eight divergent behaviours in one file plus a second look table, since a mod cannot import another mod's folder.
 
 `bench/` measures these mods' rendering and timers (see `bench/README.md`). `tools/` holds the
 frame generator for `floating-gif` and the poster/theme probes used by `media` and
@@ -36,7 +41,7 @@ cp -r herdr-mods/mods/* ~/.config/herdr-app/mods/
 Each mod keeps its settings in `~/.config/herdr-app/mods-config/<mod>.json`. Those files are per
 machine and are not in this repo: `mods-config/` here carries one `*.example.json` for the two mods
 whose settings are theirs (`floating-gif`, `herdr-media-pywal`). The brand template,
-`herdr-van.example.json`, ships with the layout that shows it, not here. A mod whose file is missing
+`shell.example.json`, ships with the layout that shows it, not here. A mod whose file is missing
 uses its defaults.
 
 The templates are generated from the live file by the sync tool, with the personal values reset —
@@ -64,7 +69,8 @@ still sends a literal prefix; drop `herdr-tui-prefix` if you want the key back.
 
 ## Needs
 
-- `JetBrainsMono Nerd Font Mono` for `herdr-van`'s icons and text.
+- `JetBrainsMono Nerd Font Mono` for `shell`'s icons and text, and `OpenMono Nerd` for its `paper`
+  look's brand row (without it Herdr falls back to its stock UI font).
 - `python` on PATH for `media`: its dependencies are declared in `mods/media/requirements.txt` and
   installed into the Herdr home's shared `vendor/` (see `mods/media/README.md` for what the row needs
   and how it degrades without it).

@@ -1,4 +1,4 @@
-// Shared by every part of the herdr-van mod: the sidebar block, the rail test, the
+// Shared by every part of the shell mod: the sidebar block, the rail test, the
 // hover claim and the toggle. One copy, so the 160px threshold and the width to
 // return to cannot drift between the tab bar, the lists and the brand.
 
@@ -207,7 +207,7 @@ export function menuCard(t, { handle, title, rows, at, onMove, onPick }) {
         .when(i === at, (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))
         .on_click(() => onPick(i))
-        .child(svg(`mods/herdr-van/icons/${r.icon}.svg`).size(14).flex_none().text_color(t.muted))
+        .child(svg(`mods/shell/icons/${r.icon}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().child(r.label))
-        .when(r.checked, (el) => el.child(svg("mods/herdr-van/icons/check.svg").size(14).flex_none().text_color(t.foreground))))));
+        .when(r.checked, (el) => el.child(svg("mods/shell/icons/check.svg").size(14).flex_none().text_color(t.foreground))))));
 }

@@ -16,12 +16,12 @@ const splitAddress = (address) => {
 };
 const snapshotPath = (name) => `${DATA()}/${name}.json`;
 const icon = (name) => `mods/herdr-filechanges/icons/${name}.svg`;
-// The pane header (mods/herdr-van/pane.js) names the pi this panel shows, so the panel
+// The pane header (mods/panehead) names the pi this panel shows, so the panel
 // itself carries no footer. Keyed by tab: a mod pane has no props a header can read.
 const PANELS = "herdr-filechanges.panels";
 // Short paths: the person's home, not the app's folder. `home()` answers with the app folder on
-// this build, so the home it sits in is derived from `appHome()` here too (herdr-van carries the
-// same helper in its lib.js).
+// this build, so the home it sits in is derived from `appHome()` here too (the shell mod carries
+// the same helper in its lib.js).
 const userHome = () => {
   const app = appHome().replace(/\\/g, "/").replace(/\/$/, "");
   const stripped = /^(.*)\/\.config\/herdr-app$/i.exec(app);
@@ -43,7 +43,7 @@ const fileTarget = (file, snapshots) => {
   return { path: absolute ? file.path : (cwd + "/" + file.path).replace(/\\/g, "/"), on: splitAddress(file.owner).on };
 };
 
-// pi knows two kinds; herdr-van has no letter badges, so these are small flat chips.
+// pi knows two kinds; the panel shows them as small flat chips, not lettered badges.
 const KIND = { new: { label: "A", color: "ansi2" }, edited: { label: "M", color: "accent" } };
 const kindOf = (f) => KIND[f.kind] ?? KIND.edited;
 

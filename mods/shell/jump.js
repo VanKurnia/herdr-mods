@@ -141,7 +141,7 @@ export default class Jump extends View {
     // rule taking the rest of the width, then how many the group holds.
     const head = (r) => {
       const count = rows.filter((x) => x.kind === (r.label === "Spaces" ? "space" : "saved")).length;
-      const icon = r.label === "Spaces" ? "mods/herdr-van/icons/monitor.svg" : "mods/herdr-van/icons/floppy.svg";
+      const icon = r.label === "Spaces" ? "mods/shell/icons/monitor.svg" : "mods/shell/icons/floppy.svg";
       return h_flex()
         .id(`jump-${rowId(r)}`)
         .h(HEAD_H)
