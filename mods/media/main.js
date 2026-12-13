@@ -55,12 +55,8 @@ const LEVELS_FILE = /^levels\.json$/;
 
 // What launch.ps1 answers when it cannot start the helper. Anything else is a real error to quote.
 const REASON = {
-  "no-python": "python is not installed",
-  "no-deps": "module deps missing",
   "helper not responding": "helper not responding",
 };
-const PIP =
-  'pwsh -File tools/sync-from-live.ps1   (or: python -m pip install --target "%USERPROFILE%\\.config\\herdr-app\\vendor" -r "%USERPROFILE%\\.config\\herdr-app\\mods\\media\\requirements.txt")';
 
 // herdr's layout() is an untyped tree: find this copy's own block, by the id the
 // layout passes in props, so it can tell when it has been hidden.
@@ -276,7 +272,7 @@ export default class Media extends View {
     cx.spawn(async (cx) => {
       const { pid, why } = await startHelper();
       if (pid === null) {
-        this.why = why; // kept for the row: "no-python", "no-deps", or a launcher's error
+        this.why = why; // kept for the row: "no-binary", or a launcher's error
         this.launchFailures += 1;
         console.log("media: helper did not start:", why);
       } else {
@@ -589,8 +585,6 @@ export default class Media extends View {
     else if (offline) subtitle = REASON[this.why] ?? "helper could not start";
     else if (stale) subtitle = "helper outdated — restart it";
     else if (session) subtitle = this.state.artist || "";
-    // Only the dependency case has an action worth carrying; the others are already sentences.
-    const hint = offline && this.why === "no-deps" ? PIP : "";
 
     const view = row({
       t,
@@ -598,7 +592,6 @@ export default class Media extends View {
       playing,
       title,
       subtitle,
-      hint,
       cover: this.state?.cover,
       artGain: this.gain,
       levels: this.levels,

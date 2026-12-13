@@ -23,6 +23,8 @@ folder name, and the mod has to be installed in the Herdr home for that name to 
 
 The two tab bars stay separate: they are two designs, not one design twice — `tabbar` alone owns the per-tab close, the strip's scrolling and the `sidebar_button` rail/hide, and `shell`'s `tabs` alone owns the tok/s band, so merging them would mean the union of eight divergent behaviours in one file plus a second look table, since a mod cannot import another mod's folder.
 
+Seventeen keys from the deleted manga mods are still in `~/.config/herdr-app/shared.json`, under the `herdr-manga` and `manga` prefixes. No mod reads them — the folders that wrote them are gone — and they are left in place rather than hand-swept, because Herdr owns that file: a mod can set a shared value but has no supported way to remove one.
+
 `bench/` measures these mods' rendering and timers (see `bench/README.md`). `tools/` holds the
 frame generator for `floating-gif` and the poster/theme probes used by `media` and
 `herdr-media-pywal`.
@@ -65,7 +67,9 @@ README carries the exact block:
 ```
 
 That takes `Ctrl+B` away from terminal programs, tmux included — same as the TUI. `Ctrl+B Ctrl+B`
-still sends a literal prefix; drop `herdr-tui-prefix` if you want the key back.
+still sends a literal prefix; drop `herdr-tui-prefix` if you want the key back. `keys.example.json`
+carries that same block: **merge** its three keys into your own `~/.config/herdr-app/keys.json` — it
+is a template and is never copied over an existing `keys.json`.
 
 ## Needs
 

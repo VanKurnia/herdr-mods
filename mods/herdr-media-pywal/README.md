@@ -12,7 +12,9 @@ colours: a wallpaper for the background and a theme for everything drawn on top.
   colours must not stay stuck on the last song. A watch batch carrying only the helper's per-frame
   files (`beat`, `tick`, `levels.json`) is dropped, and both paths pause while `window()?.visible` is
   false. The watch is cancelled in `close()`.
-- Runs `pywal.py` on the cover: clusters the art in OKLab, takes each role's **hue** from it, and
+- Runs the helper (the Rust binary; `pywal.py` is the older Python worker, never run — the crate's
+  parity tests are its only caller) on the cover: clusters the art in OKLab, takes each role's
+  **hue** from it, and
   writes `themes/pywal.json` plus `backgrounds/pywal-<pixels>.png` — named after the picture's own
 pixels, because the app caches images by name and a name that outlives its content serves the old
 picture (the wallpaper of a song whose colours were re-derived once stayed as it first looked).
@@ -70,7 +72,7 @@ two statuses the same colour.
 
 ```
 main.js      the watcher, the apply and the revert; draws nothing
-pywal.py     cover -> themes/pywal.json + backgrounds/pywal-<hash>.png; prints one JSON line
+pywal.py     older Python worker, never run: the Rust crate's parity reference
 mod.json     place none, plus the two palette entries
 ```
 
@@ -80,8 +82,32 @@ an unreadable one — the two are handled differently), `writeTextFile(path, tex
 `localStorage` global. It renders `""` because the kit has no empty-element API and a floating block
 sizes to its content.
 
-`pywal.py` needs numpy and Pillow from `mods/media/vendor` (the media mod's own vendor folder); it
-puts that on `sys.path` itself, so it runs under a plain `python`.
+`pywal.py` — the older Python worker, which never runs at window time — needs numpy and Pillow from
+`mods/media/vendor` (the media mod's own vendor folder); it puts that on `sys.path` itself, so it runs
+under a plain `python`, and only from `cargo test`.
+
+## Build and deploy
+
+`main.js:66` runs `data/herdr-van/herdr-media-pywal/bin/pywal.exe`, a Rust binary built from the
+crate in `.rust/` (`Cargo.toml` has no `[[bin]]`, so the artefact is `release\pywal.exe`). Build it
+from the **installed** copy, not the repo clone: the paths below are relative to the mod folder.
+
+```powershell
+# from the INSTALLED copy, not the repo clone: the paths below are relative to it
+cd ~/.config/herdr-app/mods/herdr-media-pywal/.rust
+$env:CARGO_TARGET_DIR = "$PWD\..\..\..\data\herdr-van\herdr-media-pywal\build"
+cargo build --release --locked
+New-Item -ItemType Directory -Force ..\..\..\data\herdr-van\herdr-media-pywal\bin
+Copy-Item "$env:CARGO_TARGET_DIR\release\pywal.exe" ..\..\..\data\herdr-van\herdr-media-pywal\bin\pywal.exe -Force
+```
+
+`CARGO_TARGET_DIR` keeps the build tree and the exe out of the mod folder, which stays text-only and
+never trips the hot-reload watcher; `New-Item` is there because a fresh machine has no `bin\` yet.
+The `herdr-van` folder in that path predates the mod's rename, and stays because `main.js:66` still
+names it. It needs the same **`x86_64-pc-windows-gnu`** toolchain [media's
+README](../media/README.md) describes — `rust-toolchain.toml` pins only `stable`, and there is no
+MSVC toolchain on the machine this was built on. Without the binary nothing is coloured: every track
+logs `threw for <cover>` and the window keeps the colours it already has.
 
 ## Watch out
 
@@ -102,7 +128,7 @@ puts that on `sys.path` itself, so it runs under a plain `python`.
   only `is_window_active()` (focus), so herdr's function is the only presentation signal there is —
   and this mod no longer asks, because a window nobody can see is no reason to stop following music.
 - The wallpaper is written under a **new name** every time and the older ones are deleted: the app's
-  image cache is keyed by path, so reusing a name would serve a stale picture. Never run `pywal.py` by
+  image cache is keyed by path, so reusing a name would serve a stale picture. Never run the helper by
   hand while the mod is live: it prunes the wallpaper the layout currently points at.
 - The tone match is what makes the pair coherent: this layout draws terminals and sidebar transparent
   (`terminal_opacity: 0`), so the wallpaper *is* the window's background. Its flat band is moved to

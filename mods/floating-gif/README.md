@@ -59,6 +59,13 @@ Three roles in one `View`, because Herdr instantiates a mod's default export onl
   `data/floating-gif/bin/gif-frames.exe`: `image`'s `GifDecoder` composited frames written as PNG
   through `PngEncoder`, plus the manifest. 40 frames at 484×484 take about 0.6 s and 3.7 MB.
 
+```powershell
+# in tools/gif-frames/, in the repo checkout — the exe ships to the Herdr home, not back into the repo
+cargo build --release
+New-Item -ItemType Directory -Force ~/.config/herdr-app/data/floating-gif/bin
+Copy-Item target\release\gif-frames.exe ~/.config/herdr-app/data/floating-gif/bin/gif-frames.exe -Force
+```
+
 ## Watch out
 
 - A window closes on a layout switch; the launcher reopens the chosen clips when the layout comes

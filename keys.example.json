@@ -1,0 +1,5 @@
+{
+  "global": { "ctrl-b": "mod.open:herdr-tui-prefix" },
+  "terminal": { "ctrl-b": "mod.open:herdr-tui-prefix" },
+  "mod:herdr-tui-prefix": { "ctrl-b": "herdr-tui-prefix.send-prefix" }
+}
