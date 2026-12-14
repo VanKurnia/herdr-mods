@@ -1,9 +1,10 @@
-// The tab bar's token rates, read from pi's own session log.
+// The tab bar's token rates, read from a pi-family agent's own session log (pi, pig, and anything
+// else that writes the same entries).
 //
-// pi appends one entry per finished message, carrying that message's `usage.output` and
+// The agent appends one entry per finished message, carrying that message's `usage.output` and
 // `durationMs`, so the log is the honest source for tokens per second — and it gains entries at
 // message end, which is the finest granularity it has. Reads only the tail: sessions reach tens of
-// megabytes.
+// megabytes. Where a given agent keeps the folder comes from `sessions.js` (config.json).
 //
 //   node speedtail.js --dir=<session folder> [--n=40]
 //   node speedtail.js --file=<session.jsonl> [--n=40]
@@ -50,8 +51,8 @@ const sessions = function (dir) {
 
 // A sub-agent runs in its parent's folder and writes there, so the newest file in the folder is
 // often the agent's, not the person's: herdr names those sessions after the agent, while the
-// person's own carry pi's uuid. The newest own session is the one in use; following its parent
-// chain back keeps the wave across a compaction, which starts a new file.
+// person's own carry the agent's uuid. The newest own session is the one in use; following its
+// parent chain back keeps the wave across a compaction, which starts a new file.
 const pick = function (dir) {
   const all = sessions(dir);
   const mine = all.filter((s) => s.head && OWN.test(String(s.head.id ?? "")));

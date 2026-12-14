@@ -6,18 +6,11 @@
 import { div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, agents, run, openOverlay, theme, window, layout, settings, focused, appHome, exec, watchFolder, checking } from "herdr";
-import { hidden, park, sidebar, toggleSidebar, userHome } from "./lib.js";
+import { hidden, park, sidebar, toggleSidebar } from "./lib.js";
 import { OVERLAYS } from "./links.js";
-
-// Where Pi and PiG each keep one session log per folder: `sessions/--C--Users-ivan-app--`,
-// the path with its separators and drive colon turned to dashes.
-const sessionsFor = (root, cwd) => `${root}/--${cwd.replace(/[:\\/]/g, "-")}--`;
-const sessionsRoot = (agent) => {
-  const key = agent?.program?.key;
-  if (key === "pig" || agent?.app === "pig" || agent?.program?.name === "PiG") return `${userHome()}/.pig/agent/sessions`;
-  if (key === "pi" || agent?.app === "pi" || agent?.program?.name === "Pi") return `${userHome()}/.pi/agent/sessions`;
-  return null;
-};
+// Which agents' session logs this bar can read, and where each keeps them: `config.json` in this
+// mod's folder, defaulting to pi and pig.
+import { sessionTable, sessionsFor } from "./sessions.js";
 
 const FLOOR = 60; // tok/s the box always spans, so a quiet stretch does not fill it
 const SETTLE_MS = 600; // writes arrive in bursts; a burst is one message
@@ -133,9 +126,10 @@ export default class Tabs {
     // it last stepped (ms). Shared by every event of one flick.
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     this.waveW = 0; // the box's width in px, measured after layout
-    // Follow the agent that has the keyboard, and only pi: its session log gains an entry per
-    // message, so a watch brings each new rate; the slow beat is for telling one agent from another
-    // — a watch cannot say that the person switched, so without it the old rates would sit there.
+    // Follow the agent that has the keyboard, if `config.json` lists its program: such a session
+    // log gains an entry per message, so a watch brings each new rate; the slow beat is for telling
+    // one agent from another — a watch cannot say that the person switched, so without it the old
+    // rates would sit there.
     // The slide's clock. Driven by arrivals the window lurches; driven by a clock it creeps, a
     // fraction of a slot per frame, and a silence still advances, so a quiet agent leaves the bar
     // behind rather than freezing it.
@@ -145,11 +139,11 @@ export default class Tabs {
       for (;;) {
         const agent = agents().find((a) => a.focused) ?? null;
         const cwd = agent ? focused()?.cwd ?? null : null;
-        // The wave is Pi/PiG's or it is nothing: another agent in the same folder (opencode
-        // beside it, say) has no log here, and its last run is not its rate.
-        const root = sessionsRoot(agent);
-        const follows = Boolean(agent && cwd && root);
-        const next = follows ? `${agent.address}|${root}|${cwd}` : null;
+        // The wave is a configured agent's or it is nothing: another agent in the same folder
+        // (opencode beside pi, say) has no log here, and pi's last run is not its rate.
+        const dir = agent && cwd ? sessionsFor(await sessionTable(), agent.program?.name, cwd) : null;
+        const follows = Boolean(dir);
+        const next = follows ? `${agent.address}|${dir}|${cwd}` : null;
         if (next !== key) {
           key = next;
           this.follows = follows;
@@ -164,7 +158,7 @@ export default class Tabs {
           await park(cx, 2000);
           continue;
         }
-        const dir = sessionsFor(root, cwd);
+
         // Armed before the read, so a write that lands while speedtail runs is still seen.
         if (!watch) {
           try {
