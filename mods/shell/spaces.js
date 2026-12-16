@@ -90,7 +90,6 @@ export default class Spaces {
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     this.scroll = ScrollHandle.new();
     this.revealed = null; // the space id the list last scrolled to
-    this.revealedAt = -1; // …and the row it stood on, so a card that moves is revealed too
     this.refreshMachines(cx);
     // A list nobody can see is not refreshed; the first tick after the window returns does it.
     cx.timer.every(15000, cx => { if (hidden()) return; this.refreshMachines(cx); });
@@ -735,12 +734,11 @@ export default class Spaces {
       .on_click(() => setShared(MODE, mode === "all" ? "active" : "all"))
       .child(svg("mods/shell/icons/layers.svg").size(13));
     const list = this.grouped(t, collapsed);
-    // Bring the active space into view when it, or its place in the list, changes; a row already
-    // in view stays put.
+    // Reveal the active space only when the active space itself changes. Scrolling or a
+    // list reflow must not pull the view back to it.
     const active = sp.find((s) => s.active)?.id ?? null;
-    if (active !== this.revealed || this.activeAt !== this.revealedAt) {
+    if (active !== this.revealed) {
       this.revealed = active;
-      this.revealedAt = this.activeAt;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
     // The panel's fade follows the shared target the brand sets while it slides this block. Read
@@ -777,9 +775,6 @@ export default class Spaces {
         .on_hover((on, cx) => this.pointAt("list", on, cx))
         .hover(s => s)
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; cx.notify(); })
-        // A block above growing, or the window resizing, shrinks this list and can push the active
-        // space out without changing which space is active.
-        .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
         .children([...list, ...this.savedRows(t, collapsed)]));
   }
 }
