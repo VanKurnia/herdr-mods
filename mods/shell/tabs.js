@@ -35,8 +35,10 @@ const SLICES = SLOTS + LEAD; // the band's points: what the bar shows, plus the 
 // The slide is drawn by hand: the curve is geometry, and the compositor cannot interpolate between two
 // of its shapes. Each frame repaints the whole window, so the step is set to land under a pixel.
 const GLIDE_MS = 33;
-// Carried by the compositor as a plain number, so the fade costs no frames of its own.
-const FADE_MS = 500;
+// `.transition()` does not tween in this build, so fades run on a 16ms clock while in flight.
+const FADE_MS = 200;
+const FADE_STEP = 16;
+const TOOL_W = 42; // a square tab-bar button at the layout's 42px bar height
 
 // A step rather than the sample's own maximum: the box keeps its scale while a message arrives, so
 // two moments in the same session can be compared by eye.
@@ -120,9 +122,17 @@ const waveShape = (values, peak) => {
 export default class Tabs {
   init(_props, cx) {
     this.pressed = null;
-    this.onBar = false; // the pointer is on the tab bar, so its buttons are drawn
-    this.barTools = false; // the buttons themselves: they take the band's width, so they wait for it
-    this.follows = false; // the focused terminal is a pi agent, whose session the wave reads
+    this.onBar = false; // the pointer is on the tab bar, so its buttons fade in
+    this.barTools = false; // the buttons stay mounted while fading in or out
+    this.toolsFade = 0; // 0..1 button opacity and width
+    this.toolsFadeTimer = null;
+    this.waveFade = 0; // 0..1 token-wave visibility
+    this.waveFadeTimer = null;
+    this.waveMix = 1; // 0..1 crossfade between the previous and current wave shape
+    this.waveMixTimer = null;
+    this.waveShape = null;
+    this.waveOld = null;
+    this.follows = false; // the focused terminal is a Pi/PiG agent, whose session the wave reads
     // Per agent, so a tab switch returns to that agent's history and scale. `pending` holds slices
     // read but not yet drawn, because the bar takes one per slot; `peak` only grows, or every point
     // the eye follows re-scales when one slice leaves the band. `view` is the record being drawn.
@@ -308,18 +318,52 @@ export default class Tabs {
     run(e.delta.y > 0 ? "tab.prev" : "tab.next");
   }
 
+  // Fade one numeric field to its target on the clock; the timer only runs while the 200ms move is in flight.
+  fadeTo(field, target, cx, { force = false, done } = {}) {
+    if (checking() || !cx) return;
+    const targetField = `${field}Target`;
+    if (!force && this[targetField] === target) return;
+    this[targetField] = target;
+    const timerField = `${field}Timer`;
+    this[timerField]?.cancel();
+    const from = this[field] ?? 0;
+    if (from === target) {
+      this[field] = target;
+      this[timerField] = null;
+      done?.(cx);
+      return;
+    }
+    const at = Date.now();
+    this[timerField] = cx.timer.every(FADE_STEP, (cx) => {
+      const p = Math.min(1, (Date.now() - at) / FADE_MS);
+      this[field] = from + (target - from) * p;
+      if (p >= 1) {
+        this[field] = target;
+        this[timerField]?.cancel();
+        this[timerField] = null;
+        done?.(cx);
+      }
+      cx.notify();
+    });
+  }
+
   // The pointer arriving on the bar, or leaving it.
   hover(on, cx) {
     if (on === this.onBar) return;
     this.onBar = on;
-    // The buttons are laid out beside the band, so they take its width: arriving while it fades would
-    // squeeze the shape. They go at once, when the band is near nothing and its box may grow back.
-    if (on) cx.spawn(async (cx) => { await park(cx, FADE_MS); if (this.onBar) { this.barTools = true; cx.notify(); } });
-    else this.barTools = false;
+    if (on) this.barTools = true;
+    this.fadeTo("toolsFade", on ? 1 : 0, cx, {
+      done: (cx) => {
+        if (!this.onBar) {
+          this.barTools = false;
+          cx.notify();
+        }
+      },
+    });
     cx.notify();
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
@@ -331,6 +375,10 @@ export default class Tabs {
     // follows the height, so the block stays square whatever the bar's height is.
     const button = (id, label, action) => div().id(id).aspect_square().h_full().flex_none().flex().items_center().justify_center().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(label);
+    const tool = (id, label, action, atEnd = false) => div().id(`tool-${id}`).h_full().flex_none().flex().items_center()
+      .when(atEnd, el => el.justify_end())
+      .w(Math.round(TOOL_W * this.toolsFade)).overflow_hidden().opacity(this.toolsFade)
+      .child(button(id, label, action));
     const item = (c, i) => {
       const program = ps.find(p => p.tab === c.id && p.program?.agent)?.program ?? ps.find(p => p.tab === c.id)?.program;
       const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
@@ -373,8 +421,8 @@ export default class Tabs {
     // (the bar hides its overflow) and the wheel still steps through them.
     const view = this.view;
     const rates = view?.speed ?? [];
-    // The band is drawn only while the pointer is away from the bar and a session is behind it; what
-    // it last drew outlives both, so a band with no data behind it still fades instead of vanishing.
+    // The band is drawn only while the pointer is away from the bar and a session is behind it; it
+    // keeps the last shape while fading out, and crossfades to a newly computed shape over 200ms.
     const live = this.follows && rates.length >= 2;
     if (live) {
       const key = `${view.peak}|${rates.join(",")}`;
@@ -383,7 +431,19 @@ export default class Tabs {
         view.held = waveShape(smooth(rates), view.peak);
       }
     }
-    const shape = view?.held;
+    const current = live ? view?.held ?? null : null;
+    if (current && current !== this.waveShape) {
+      if (this.waveShape && this.waveFade > 0) {
+        this.waveOld = this.waveShape;
+        this.waveMix = 0;
+        this.fadeTo("waveMix", 1, cx, { force: true, done: () => { this.waveOld = null; } });
+      } else {
+        this.waveOld = null;
+        this.waveMix = 1;
+      }
+      this.waveShape = current;
+    }
+    const shape = this.waveShape;
     // `window` here is the gpui window the mod draws into, not the app's window data (imported as
     // `window` from herdr above), so it is reached through globalThis.
     const paint = globalThis.window;
@@ -392,18 +452,20 @@ export default class Tabs {
     // width in px.
     const slot = this.waveW / (SLOTS - 1);
     const phase = this.slotAt ? Math.min(1, (Date.now() - this.slotAt) / BUCKET_MS) : 0;
-    // Only the opacity changes: a band that unmounted would have nothing to fade out with.
     const lit = live && !this.onBar && this.waveW > 0;
+    this.fadeTo("waveFade", lit ? 1 : 0, cx);
+    const band = (s, opacity, id) => div().id(id).absolute().top(3).bottom(0).left(-(LEAD + phase) * slot).w((SLICES - 1) * slot)
+      .opacity(opacity)
+      .child(paint.paint_path(s.body, Background.linear_gradient(180, `${t.accent}99`, `${t.accent}00`))
+        .absolute().top(0).left(0).right(0).bottom(0))
+      .child(paint.paint_path(s.line, t.accent).absolute().top(0).left(0).right(0).bottom(0));
     const wave = shape
       ? div().id("tab-speed").relative().flex_1().min_w(0).h_full().overflow_hidden()
+        .opacity(this.waveFade)
         .on_size_change((size, cx) => { if (size.width !== this.waveW) { this.waveW = size.width; cx.notify(); } })
         .when(live, el => el.tooltip(`Tokens per second, ${Math.round((rates.length * BUCKET_MS) / 60000)} min · best ${Math.round(Math.max(...rates))} · scale ${view.peak}`))
-        .child(div().id("tab-wave").absolute().top(3).bottom(0).left(-(LEAD + phase) * slot).w((SLICES - 1) * slot)
-          .opacity(lit ? 1 : 0)
-          .transition("opacity", FADE_MS)
-          .child(paint.paint_path(shape.body, Background.linear_gradient(180, `${t.accent}99`, `${t.accent}00`))
-            .absolute().top(0).left(0).right(0).bottom(0))
-          .child(paint.paint_path(shape.line, t.accent).absolute().top(0).left(0).right(0).bottom(0)))
+        .when(Boolean(this.waveOld), el => el.child(band(this.waveOld, 1 - this.waveMix, "tab-wave-old")))
+        .child(band(shape, this.waveOld ? this.waveMix : 1, "tab-wave"))
       : null;
     return h_flex().id("tab-bar").size_full().min_w(0).pl(lightsPadding).items_center().overflow_hidden()
       .on_hover((on, cx) => this.hover(on, cx))
@@ -415,8 +477,8 @@ export default class Tabs {
       .when(Boolean(bar?.hidden), (el) => el.child(button("restore-sidebar", svg("mods/shell/icons/sidebar.svg").size(15), toggleSidebar)))
       .child(h_flex().id("tab-strip").flex_none().h_full().items_center()
         .children(shown.map(item)))
-      .when(this.barTools, el => el.child(button("tab-new", "+", () => openOverlay({ mod: OVERLAYS.newTab, kind: "popup", width: 250, height: 512 }))))
+      .when(this.barTools, el => el.child(tool("tab-new", "+", () => openOverlay({ mod: OVERLAYS.newTab, kind: "popup", width: 250, height: 512 }))))
       .child(wave ?? div().flex_1())
-      .when(this.barTools && Boolean(w?.buttons), el => el.child(button("close-window", closeIcon, () => run("window.close"))));
+      .when(this.barTools && Boolean(w?.buttons), el => el.child(tool("close-window", closeIcon, () => run("window.close"), true)));
   }
 }
