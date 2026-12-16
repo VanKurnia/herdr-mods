@@ -4,12 +4,11 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, notify, settings, props } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, notify, settings, props, checking } from "herdr";
 import { avatar, folderName, framed, hidden, nameLine, narrow, place, spaceAvatar, spaceColors, spaceFill, spaceIcons, icon, leadingEmoji, sectionTitle, treeLines, FadeBank } from "./lib.js";
 import { readDoc, snapshotDoc, saveSpace, saveAuto, adoptNames, signature, list, writeList, liveRecords, MODE, dropRecord, openWorkspace } from "./workspace.js";
 import { procsOf, liveByAddress, syncProcs, stopProc, forgetProc, rerunProc } from "./runner.js";
 import { listIcons, pickerHeight } from "./iconPicker.js";
-import { lookOf } from "./looks.js";
 import { ANIM, FOOTER, SPACES_FADE, SPACES_H } from "./keys.js";
 
 // A space card carries no state of its own: the agents list is where a person reads
@@ -85,7 +84,9 @@ export default class Spaces {
     this.fadeTarget = 1;
     this.fadeFrom = 1;
     this.fadeAt = 0;
-    cx.timer.every(33, (cx) => this.fadeTick(cx));
+    this.fadeTimer = null;
+    this.restH = Math.max(0, Math.round(shared(SPACES_H) ?? 0)); // the panel's resting height in logical px
+    this.viewH = 0; // the height the layout currently gives this copy
     // A damaged value is dropped rather than thrown: losing the folded machines is cheap, losing
     // the sidebar is not.
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
@@ -101,22 +102,39 @@ export default class Spaces {
     cx.timer.every(2000, (cx) => { if (hidden()) return; cx.spawn(() => syncProcs()); });
   }
 
-  // The section's fade target, read from the shared state the brand writes when it slides this
-  // panel: 0 while the block is going, 1 while it is there. Only a look with `fadeSpaces` takes
-  // part — the plain one shows and hides the block at once, so nothing ever asks it to fade.
-  syncFade() {
-    const want = lookOf(props()).fadeSpaces ? (shared(SPACES_FADE) === 0 ? 0 : 1) : 1;
+  // The panel's fade target, read from the shared flag the brand writes when it slides this
+  // block: 0 while it is going, 1 while it is there. The clock starts on demand and runs at
+  // 16ms only while a move is in flight, with the same ease-out curve as the height slide.
+  syncFade(cx) {
+    if (checking()) return;
+    const want = shared(SPACES_FADE) === 0 ? 0 : 1;
     if (want === this.fadeTarget) return;
     this.fadeFrom = this.fade;
     this.fadeAt = Date.now();
     this.fadeTarget = want;
+    if (this.fade === want) {
+      this.fadeTimer?.cancel();
+      this.fadeTimer = null;
+      return;
+    }
+    if (!cx || this.fadeTimer) return;
+    this.fadeTimer = cx.timer.every(16, (cx) => this.fadeTick(cx));
   }
 
   fadeTick(cx) {
-    if (this.fade === this.fadeTarget) return;
+    if (this.fade === this.fadeTarget) {
+      this.fadeTimer?.cancel();
+      this.fadeTimer = null;
+      return;
+    }
     const p = Math.min(1, (Date.now() - this.fadeAt) / FADE_MS);
-    this.fade = this.fadeFrom + (this.fadeTarget - this.fadeFrom) * p;
-    if (p >= 1) this.fade = this.fadeTarget;
+    const eased = 1 - (1 - p) ** 3;
+    this.fade = this.fadeFrom + (this.fadeTarget - this.fadeFrom) * eased;
+    if (p >= 1) {
+      this.fade = this.fadeTarget;
+      this.fadeTimer?.cancel();
+      this.fadeTimer = null;
+    }
     cx.notify();
   }
 
@@ -726,7 +744,6 @@ export default class Spaces {
 
   render(cx) {
     const t = theme();
-    const look = lookOf(props());
     const collapsed = narrow();
     const sp = spaces();
     // One scan for the live terminals, before grouped.
@@ -762,9 +779,16 @@ export default class Spaces {
       this.revealed = active;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
-    // The panel's fade follows the shared target the brand sets while it slides this block. Read
-    // here, once per render, so the branch below is the only one that carries it.
-    if (look.fadeSpaces) this.syncFade();
+    // The panel's fade follows the shared flag the brand sets while it slides this block.
+    this.syncFade(cx);
+    const anim = shared(ANIM);
+    const sliding = this.fade !== 1 || this.fadeTarget !== 1 || anim?.id === "spaces";
+    if (!sliding && !anim && this.viewH > 0 && this.viewH !== this.restH) {
+      this.restH = this.viewH;
+      const h = this.restH;
+      cx.timer.after(1, () => { if (this.viewH === h && shared(SPACES_H) !== h) setShared(SPACES_H, h); });
+    }
+    const H = Math.max(1, Math.round(this.restH || shared(SPACES_H) || 240));
     // The header's buttons share one fade key: they show while the pointer is anywhere in the
     // section, and their whole slot (gap included) grows from zero so no fixed gap pops in.
     this.fades.to("header", this.pointed() ? 1 : 0, cx);
@@ -776,37 +800,48 @@ export default class Spaces {
         .child(h_flex().w(headerW).h(22).flex_none().items_center().justify_end().pl(12)
           .child(h_flex().gap(4).items_center().child(modeBtn).child(add)))
       : null;
+    const header = h_flex().h(31).pl(10).pr(10).items_center().text_color(t.accent)
+      .hover(s => s) // a hitbox, so the header can report the pointer: see pointAt()
+      .on_hover((on, cx) => this.pointAt("header", on, cx))
+      .when(!collapsed, el => el.child(sectionTitle(t, {
+        label: "Spaces",
+        tone: t.accent,
+        icon: "mods/shell/icons/monitor.svg",
+        right: headerRight,
+      })));
+    const listEl = v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+      .on_hover((on, cx) => this.pointAt("list", on, cx))
+      .hover(s => s)
+      .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; cx.notify(); })
+      .children([...list, ...this.savedRows(t, collapsed, cx)]);
+    // While this panel is the one sliding, inner is fixed at its resting height and pinned to
+    // the growing/shrinking box's bottom edge (the top edge is the base): its content slides down
+    // from the top on show and back up on hide. At rest it is a normal flex child so resizes made
+    // by neighbours (media opening) just reflow it.
+    const content = v_flex().min_h(0).text_size(13)
+      .when(sliding, el => el.absolute().left(0).right(0).bottom(0).h(H))
+      .when(!sliding, el => el.flex_1())
+      .child(header)
+      .child(listEl);
     return v_flex().id("sidebar-spaces").size_full().min_h(0).text_size(13)
-      // The look that fades this panel also has its height slid by the brand's animator, which
-      // needs to know how tall the panel is at rest, and is the one where a pointer here has to
-      // release the footer below. The other look draws the panel as a row of the layout and
-      // shows it whole, so it asks the clock for nothing.
-      .when(look.fadeSpaces, (el) => el.opacity(this.fade)
-        // Only the resting height is worth reporting: during a slide the panel is mid-way, and
-        // the next 'show' would then animate back to that half height.
-        .on_size_change((size) => {
-          if (this.fade !== 1 || shared(ANIM)) return;
-          const h = Math.round(size.height / settings().zoom);
-          if (h > 0 && shared(SPACES_H) !== h) setShared(SPACES_H, h);
-        })
-        // The footer panel at the bottom closes when the pointer leaves it, and this section is
-        // far above it: a pointer here means it is not on that panel.
-        .on_mouse_move(() => { if (shared(FOOTER) === true) setShared(FOOTER, false); }))
+      .relative().overflow_hidden().opacity(this.fade)
+      .on_size_change((size) => {
+        const h = Math.round(size.height / settings().zoom);
+        if (h <= 0) return;
+        this.viewH = h;
+        const a = shared(ANIM);
+        const own = this.fade !== 1 || this.fadeTarget !== 1 || a?.id === "spaces";
+        // Only a resting height is wanted for the next slide; mid-move heights are partial.
+        if (!a && !own) {
+          this.restH = h;
+          if (shared(SPACES_H) !== h) setShared(SPACES_H, h);
+        }
+      })
+      // The footer panel at the bottom closes when the pointer leaves it, and this section is
+      // far above it: a pointer here means it is not on that panel.
+      .on_mouse_move(() => { if (shared(FOOTER) === true) setShared(FOOTER, false); })
       .hover(s => s) // a hitbox, so the section can report the pointer: see pointAt()
       .on_hover((on, cx) => this.pointAt("section", on, cx))
-      .child(h_flex().h(31).pl(10).pr(10).items_center().text_color(t.accent)
-        .hover(s => s) // a hitbox, so the header can report the pointer: see pointAt()
-        .on_hover((on, cx) => this.pointAt("header", on, cx))
-        .when(!collapsed, el => el.child(sectionTitle(t, {
-          label: "Spaces",
-          tone: t.accent,
-          icon: "mods/shell/icons/monitor.svg",
-          right: headerRight,
-        }))))
-      .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
-        .on_hover((on, cx) => this.pointAt("list", on, cx))
-        .hover(s => s)
-        .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; cx.notify(); })
-        .children([...list, ...this.savedRows(t, collapsed, cx)]));
+      .child(content);
   }
 }

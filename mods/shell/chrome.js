@@ -205,58 +205,98 @@ export default class Chrome {
     setShared(ANIM, { id, from, to, hideAfter, refit, at: this.reqSeq });
   }
 
-  // The spaces panel's slide, for the look that draws each panel as a card of its own (looks.js
-  // `fadeSpaces`): the list fades on the shared target set here (SPACES_FADE, read by spaces.js)
-  // while this part slides the panel's height, because the brand is the one that owns the clock.
-  // The plain look's spaces block is a row of the layout and shows or hides whole, so its button
-  // keeps `layout.toggle`.
+  // Current pixel height of a panel in the layout: the animated px while it is moving,
+  // otherwise its resting px (or the fallback for a weight-sized block). Hidden is 0.
+  currentPx(id, fallback) {
+    const node = findBlock(id);
+    if (!node || node.hidden) return 0;
+    return typeof node.size?.px === "number" ? Math.max(0, Math.round(node.size.px)) : fallback;
+  }
+
+  // Show/hide the spaces panel: slide its height between 0 and its resting height, anchored
+  // at the top, while the list fades and slides on the same 200ms clock. A click mid-move
+  // reverses from the height the layout currently holds.
   toggleSpaces() {
     const id = "spaces";
-    if (!lookOf(props()).fadeSpaces) {
-      run("layout.toggle", { id });
-      return;
-    }
-    // Only the resting height is anywhere to be read: the list publishes it at rest, and a slide
-    // in flight would hand back a half height that the next show would travel to.
+    const node = findBlock(id);
+    const visible = Boolean(node) && node.hidden !== true && shared(SPACES_FADE) !== 0;
+    const wasHidden = !node || node.hidden === true;
     const rest = Math.max(1, Math.round(shared(SPACES_H) ?? SPACES_FALLBACK_H));
-    if (findBlock(id)?.hidden !== true) {
-      // Hide: the fade starts with the slide, and the block keeps its height until its last step,
-      // so the panels above only take that height back once nothing is left to see.
+    const from = wasHidden ? 0 : this.currentPx(id, rest);
+    if (visible) {
       setShared(SPACES_FADE, 0);
-      this.requestSize(id, rest, 0, true);
+      this.requestSize(id, from, 0, true);
       return;
     }
-    // Show: the block has to exist before it can grow, and it goes back to its flex weight once it
-    // is out (refit), which is the size the layout declares for it.
     setShared(SPACES_FADE, 1);
-    run("layout.show", { id });
-    this.requestSize(id, 0, rest, false, true);
+    if (wasHidden) run("layout.show", { id });
+    this.requestSize(id, from, rest, false, true);
+  }
+
+  // The media panel, anchored at the footer: it grows up from 0 and comes back down to 0.
+  toggleMedia() {
+    const id = MEDIA.block;
+    const node = findBlock(id);
+    const visible = Boolean(node) && node.hidden !== true && shared(MEDIA_FADE) !== 0;
+    const wasHidden = !node || node.hidden === true;
+    const rest = Math.round(MEDIA_HEIGHT);
+    const from = wasHidden ? 0 : this.currentPx(id, rest);
+    if (visible) {
+      setShared(MEDIA_FADE, 0);
+      this.requestSize(id, from, 0, true);
+      return;
+    }
+    setShared(MEDIA_FADE, 1);
+    if (wasHidden) run("layout.show", { id });
+    this.requestSize(id, from, rest);
   }
 
   // The sidebar's panel heights, animated. The brand is the part that is always drawn, so
-  // it owns the clock; the request says what and where.
+  // it owns the clock; the request says what and where. Both looks use it: the brand slides
+  // spaces/media on the plain layout too, while the footer's own claim only runs on paper.
   animPoll(cx) {
-    // The height protocol belongs to the look that draws each panel as a card of its own (a
-    // silhouette, see looks.js). The plain look's footer is a fixed row of the layout and its
-    // panels show and hide at once, so this clock does nothing there: a claim, or a pending
-    // request, left over from the other look or the other layout must not resize its nodes.
-    if (!lookOf(props()).footer.silhouette) return;
-    this.watchFooter();
+    if (lookOf(props()).footer.silhouette) this.watchFooter();
+    // A new request supersedes any move in flight; the toggle read the node's current px, so
+    // a second click reverses from exactly where the last tick left it.
+    const req = shared(ANIM);
+    if (req?.at && req.at !== this.animAt) {
+      this.animAt = req.at;
+      this.lastReqAt = Date.now();
+      this.slide(cx, req.id, req.from, req.to, req.hideAfter, req.refit, req.at);
+      return;
+    }
     if (this.anim) { this.animStep(cx); return; }
     // A panel switched from somewhere else — the palette, a key, another layout command —
-    // never asked for a move, so the change is seen here instead. The guard keeps a request
-    // from being animated twice.
+    // never asked for a move, so the change is seen here instead. A recent request's own
+    // toggle is ignored while its layout state catches up.
+    const recent = Date.now() - (this.lastReqAt ?? 0) < 400;
     const media = findBlock(MEDIA.block);
-    const shown = Boolean(media) && !media.hidden;
-    if (this.mediaShown !== undefined && shown !== this.mediaShown && Date.now() - (this.lastReqAt ?? 0) > 400) {
-      this.slide(cx, MEDIA.block, shown ? 0 : MEDIA_HEIGHT, shown ? MEDIA_HEIGHT : 0, false);
+    const mediaOn = Boolean(media) && !media.hidden;
+    if (this.mediaShown !== undefined && mediaOn !== this.mediaShown && !recent) {
+      if (mediaOn) {
+        setShared(MEDIA_FADE, 1);
+        this.lastReqAt = Date.now();
+        this.slide(cx, MEDIA.block, 0, MEDIA_HEIGHT, false);
+        this.mediaShown = mediaOn;
+        return;
+      }
+      setShared(MEDIA_FADE, 0);
     }
-    this.mediaShown = shown;
-    const req = shared(ANIM);
-    if (!req?.at || req.at === this.animAt) return;
-    this.animAt = req.at;
-    this.lastReqAt = Date.now();
-    this.slide(cx, req.id, req.from, req.to, req.hideAfter, req.refit, req.at);
+    this.mediaShown = mediaOn;
+    const spacesNode = findBlock("spaces");
+    const spacesOn = Boolean(spacesNode) && !spacesNode.hidden;
+    const rest = Math.max(1, Math.round(shared(SPACES_H) ?? SPACES_FALLBACK_H));
+    if (this.spacesShown !== undefined && spacesOn !== this.spacesShown && !recent) {
+      if (spacesOn) {
+        setShared(SPACES_FADE, 1);
+        this.lastReqAt = Date.now();
+        this.slide(cx, "spaces", 0, rest, false, true);
+        this.spacesShown = spacesOn;
+        return;
+      }
+      setShared(SPACES_FADE, 0);
+    }
+    this.spacesShown = spacesOn;
   }
 
   // The move itself: one step a tick from the clock registered in init. `from` and `to` are
@@ -271,7 +311,9 @@ export default class Chrome {
     if (!a) return;
     const p = Math.min(1, (Date.now() - a.at) / 200);
     const eased = 1 - (1 - p) ** 3;
-    run("layout.resize", { id: a.id, px: Math.round(a.from + (a.to - a.from) * eased) });
+    const px = Math.round(a.from + (a.to - a.from) * eased);
+    a.px = px;
+    run("layout.resize", { id: a.id, px });
     if (p < 1) return;
     this.anim = null;
     if (a.reqAt !== undefined && shared(ANIM)?.at === a.reqAt) setShared(ANIM, null);
@@ -367,7 +409,7 @@ export default class Chrome {
         .text_color(mediaOn ? t.accent : t.muted).cursor_pointer()
         .tooltip(mediaOn ? "Turn the now-playing row off" : "Turn the now-playing row on")
         .hover(s => s.bg(t.hover).text_color(t.foreground))
-        .on_click(() => run("layout.toggle", { id: "media" }))
+        .on_click(() => this.toggleMedia())
         .child(svg(MEDIA.rowIcon).size(14));
       const floating = shared(GIF.state) === true; // absent means nothing chosen yet
       const gifButton = h_flex().id("gif-toggle").size(28).flex_none().flex().items_center().justify_center().rounded(8)
@@ -531,15 +573,7 @@ export default class Chrome {
       .bg(t.surface).border(2).border_color(t.border)
       .child(chip("settings", "mods/shell/icons/settings.svg", "Settings", () => run("app.settings")))
       .when(!collapsed, (el) => el.child(chip("media-toggle", MEDIA.rowIcon, mediaOn ? "Hide the media panel" : "Show the media panel",
-        () => {
-          setShared(MEDIA_FADE, mediaOn ? 0 : 1);
-          if (mediaOn) {
-            this.requestSize(MEDIA.block, MEDIA_HEIGHT, 0, true);
-            return;
-          }
-          run("layout.show", { id: MEDIA.block });
-          this.requestSize(MEDIA.block, 0, MEDIA_HEIGHT);
-        }, mediaOn)))
+        () => this.toggleMedia(), mediaOn)))
       .when(!collapsed, (el) => el.child(chip("gif-toggle", GIF.icon, floating ? "Choose which GIFs float" : "Float GIFs from custom-gif",
         () => run("mod.open", { name: GIF.chooser }), floating)))
       .child(div().flex_1())

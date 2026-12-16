@@ -39,8 +39,7 @@ const MOTION_MS = 11; // the clock that advances the sky and asks for a repaint,
 // a repaint can only be asked for on a tick, so with 23 ms ticks this 33 ms gate threw every second tick
 // away and the row moved at 46 ms (21.7 fps). At 11 ms the gate is reached on its third tick (~30 fps).
 // It only moves and asks; the stream is still read once per analysis, at LEVELS_MS.
-const FADE_MS = 200; // the paper look's fade: the panel arrives and leaves on this clock
-const FADE_TICK_MS = 33; // the fade's own repaint clock, 30 fps, so a move is smooth without spamming
+const FADE_MS = 200; // the panel's slide/fade clock
 const REST_H = 268; // the height the layout gives this panel, px: what a restart mid-move settles back to
 const BEAT_MS = 10000;
 const TICK_STALE_S = 15; // the helper ticks every second
@@ -119,23 +118,30 @@ export default class Media extends View {
     // What moves above the columns — sparks, peak caps, landings — has to outlive a render, so it
     // lives here rather than in ui.js.
     this.sky = new Sky();
-    // The look is the layout's props word, never its name: the paper look fades this panel on the
-    // same clock its height moves, and settles that height at start; the plain look draws exactly
-    // what it always drew.
+    // The look is the layout's props word, never its name: the paper look draws a panel of its
+    // own, while both looks now slide/fade this block when the layout animates its height.
     this.lk = props()?.look === "paper";
-    this.fade = 1; // 0..1, by the clock (see fadeTick)
+    this.animated = Boolean(props()?.block);
+    this.sliding = false;
+    this.restH = REST_H; // the box height at rest, in logical px (measured once laid out)
+    this.fade = 1; // 0..1, from the panel's own 200ms clock
     this.fadeTarget = undefined;
     this.fadeFrom = 1;
     this.fadeAt = 0;
+    this.fadeTimer = null;
     if (checking()) return;
-    // The paper look animates this panel's height, so a restart in the middle of a move would come
-    // back at the half height it was left on: settle it. Never while it is hidden — that would undo
-    // a close in progress. The node id is the layout's, and it arrives in props.
+    // A restart in the middle of a slide would restore the panel at the half height it was last
+    // resized to: settle it once the new window has settled. Never while it is hidden.
     const block = props()?.block;
-    if (this.lk && block && !this.hidden()) {
+    if (this.animated && block && !this.hidden()) {
       cx.timer.after(120, () => run("layout.resize", { id: block, px: REST_H }));
     }
     this.parked = this.hidden();
+    if (this.parked) {
+      this.fade = 0;
+      this.fadeTarget = 0;
+      this.fadeFrom = 0;
+    }
     if (!this.parked) this.spawnHelper(cx);
     this.read(cx); // a reload starts on an empty payload; a settled track writes nothing
     cx.timer.every(5000, (cx) => this.alive(cx));
@@ -161,8 +167,6 @@ export default class Media extends View {
       this.requestFrame(cx);
     });
     cx.timer.every(BEAT_MS, (cx) => this.beat(cx));
-    // The fade's clock, only under the paper look: the plain one has no fade to move.
-    if (this.lk) cx.timer.every(FADE_TICK_MS, (cx) => this.fadeTick(cx));
     // Parking follows the layout, and a hidden copy keeps its timers: this tick is what starts the
     // helper again once the row is shown. It also publishes the footer's transport, which cannot read
     // this mod's payload.
@@ -533,22 +537,39 @@ export default class Media extends View {
   }
 
   // Called from render; it only reads the flag and starts the clock if the target changed. The
-  // ticks themselves live in init (fadeTick).
-  syncFade() {
+  // timer runs at 16ms only while a move is in flight, with the height slide's ease-out curve.
+  syncFade(cx) {
+    if (checking() || this.hidden()) return;
     const want = shared(FADE_KEY) === 0 ? 0 : 1;
     if (want === (this.fadeTarget ?? 1)) return;
     this.fadeTarget = want;
     this.fadeFrom = this.fade;
     this.fadeAt = Date.now();
+    if (this.fade === want) {
+      this.fadeTimer?.cancel();
+      this.fadeTimer = null;
+      return;
+    }
+    if (!cx || this.fadeTimer) return;
+    this.fadeTimer = cx.timer.every(16, (cx) => this.fadeTick(cx));
   }
 
-  // One clock for the fade, registered in init so a reload cannot strand it: it redraws only while
-  // there is a move left to make, and issues no host call, so no render is interrupted by it.
   fadeTick(cx) {
-    if (this.fadeTarget === undefined || this.fade === this.fadeTarget) return;
+    if (this.fadeTarget === undefined || this.fade === this.fadeTarget) {
+      if (this.fadeTarget !== undefined) {
+        this.fadeTimer?.cancel();
+        this.fadeTimer = null;
+      }
+      return;
+    }
     const p = Math.min(1, (Date.now() - this.fadeAt) / FADE_MS);
-    this.fade = this.fadeFrom + (this.fadeTarget - this.fadeFrom) * p;
-    if (p >= 1) this.fade = this.fadeTarget;
+    const eased = 1 - (1 - p) ** 3;
+    this.fade = this.fadeFrom + (this.fadeTarget - this.fadeFrom) * eased;
+    if (p >= 1) {
+      this.fade = this.fadeTarget;
+      this.fadeTimer?.cancel();
+      this.fadeTimer = null;
+    }
     cx.notify();
   }
 
@@ -564,7 +585,7 @@ export default class Media extends View {
     if (shared("shell.footer") !== false) setShared("shell.footer", false);
   }
 
-  render(_cx) {
+  render(cx) {
     const t = theme();
     const session = Boolean(this.state?.session);
     const playing = Boolean(this.state?.playing);
@@ -620,6 +641,7 @@ export default class Media extends View {
         this.publishArt(artShape(w, h), zoom, cx);
         this.width = w;
         this.height = h;
+        if (!this.sliding && !shared("shell.anim") && h > 0) this.restH = h;
         // The sky's column count, offset and row count all depend on this box, so the settle that runs
         // while the row is inactive has to run again.
         this.settled = false;
@@ -627,10 +649,18 @@ export default class Media extends View {
         cx.notify();
       },
     });
-    if (!this.lk) return view;
-    this.syncFade();
-    // The paper look fades this panel in and out on the clock its height moves.
-    return div().size_full().opacity(this.fade).child(view);
+    if (!this.animated) return view;
+    this.syncFade(cx);
+    const animId = shared("shell.anim")?.id;
+    const sliding = this.fade !== 1 || (this.fadeTarget ?? 1) !== 1 || animId === props()?.block;
+    this.sliding = sliding;
+    const H = Math.max(1, Math.round(this.restH || REST_H));
+    // Sliding pins the fixed-height row to the box's top edge: the box's bottom is the fixed base
+    // above the footer, so as it grows the row rises from the bottom and on close sinks back.
+    const body = sliding
+      ? div().absolute().left(0).right(0).top(0).h(H).child(view)
+      : div().size_full().child(view);
+    return div().size_full().relative().overflow_hidden().opacity(this.fade).child(body);
   }
 
   async close(_cx) {
