@@ -1,11 +1,11 @@
-// The tab bar: flat tabs, drag to reorder, and the + and window buttons, which are
-// drawn only while the pointer is on the bar. No per-tab X (close with ctrl-shift-w
+// The tab bar: flat tabs, drag to reorder, and the hover-only + button; window controls
+// are drawn whenever window().buttons is true. No per-tab X (close with ctrl-shift-w
 // or the right-click menu) and no Files/Changes toggles: this layout's panel toggle
 // lives on the pane header instead (this mod's pane part, pi panes only).
 
 import { div, svg, image, PathBuilder, Background } from "gpui-kit";
-import { h_flex } from "gpui-base";
-import { spaces, panes, agents, run, openOverlay, theme, window, layout, settings, focused, appHome, exec, watchFolder, checking } from "herdr";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
+import { spaces, panes, agents, run, openOverlay, closeOverlay, props, theme, window, layout, settings, focused, appHome, exec, watchFolder, checking } from "herdr";
 import { hidden, park, sidebar, toggleSidebar, userHome } from "./lib.js";
 import { OVERLAYS } from "./links.js";
 
@@ -111,9 +111,30 @@ const waveShape = (values, peak) => {
   return { line: line.build(), body: body.build() };
 };
 
+const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+function tabLabel(tab, lead) {
+  const prog = lead?.program?.name;
+  const base = tab.named ? tab.name : prog ?? "Terminal";
+  if (!lead?.program?.agent) return base;
+  const live = clean(lead.title);
+  const path = /^[~\/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~\/]+/u, ""));
+  const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
+  return (tab.name === prog || !tab.named) && telling ? live : base;
+}
+
 export default class Tabs {
   init(_props, cx) {
+    if (props()?.hidden) {
+      this.menu = { ids: props().hidden, at: 0, focus: cx.focus_handle(), scroll: ScrollHandle.new() };
+      this.menu.focus.focus();
+      return;
+    }
     this.pressed = null;
+    this.scroll = ScrollHandle.new();
+    this.shown = [];
+    this.widths = new Map();
+    this.edges = { left: [], right: [] };
+    this.rowWidth = 0;
     this.onBar = false; // the pointer is on the tab bar, so its buttons are drawn
     this.barTools = false; // the buttons themselves: they take the band's width, so they wait for it
     this.follows = false; // the focused terminal is a pi agent, whose session the wave reads
@@ -301,6 +322,60 @@ export default class Tabs {
     run(e.delta.y > 0 ? "tab.prev" : "tab.next");
   }
 
+  measure(cx) {
+    if (checking() || !this.shown.length || this.measuring) return;
+    this.measuring = cx.timer.after(30, (cx) => {
+      this.measuring = null;
+      const next = this.hidden(), key = (e) => `${e.left}|${e.right}`;
+      if (key(next) !== key(this.edges)) { this.edges = next; cx.notify(); }
+    });
+  }
+
+  hidden() {
+    const off = this.scroll.offset().x, view = this.scroll.viewport_size().width;
+    const left = [], right = [];
+    if (view <= 0) return { left, right };
+    let x = 0;
+    for (const { id } of this.shown) {
+      const w = this.widths.get(id);
+      if (w === undefined) return this.edges;
+      if (x < off - 1) left.unshift(id);
+      else if (x + w > off + view + 1) right.push(id);
+      x += w;
+    }
+    return { left, right };
+  }
+
+  renderMenu(t) {
+    const close = () => closeOverlay(props().overlay);
+    const allPanes = panes();
+    const tabs = (spaces().find(s => s.active)?.tabs ?? []).filter(tab => this.menu.ids.includes(tab.id));
+    const pick = (tab) => { close(); run("tab.select", { id: tab.id }); };
+    return v_flex().id("hidden-tabs").track_focus(this.menu.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
+      .when(tabs.length > 9, (el) => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.menu.scroll))
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") close();
+        else if ((e.key === "up" || e.key === "down") && tabs.length) {
+          this.menu.at = (this.menu.at + (e.key === "down" ? 1 : tabs.length - 1)) % tabs.length;
+          if (tabs.length > 9) this.menu.scroll.scroll_to_item(this.menu.at);
+        } else if (e.key === "enter") { if (tabs[this.menu.at]) pick(tabs[this.menu.at]); }
+        else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .children(tabs.map((tab, i) => {
+        const lead = allPanes.find(p => p.tab === tab.id && p.program?.agent) ?? allPanes.find(p => p.tab === tab.id);
+        const program = lead?.program;
+        return h_flex().id(`hidden-tab-${tab.id}`).h(31).px(8).gap(9).rounded(7).items_center().flex_none()
+          .text_color(t.foreground).when(i === this.menu.at, (el) => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
+          .on_click(() => pick(tab))
+          .child(div().size(14).flex_none().when(Boolean(program?.icon), (el) => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14))))
+          .child(div().flex_1().min_w(0).truncate().child(tabLabel(tab, lead)))
+          .when(tab.status === "working", (el) => el.child(svg("mods/shell/icons/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+          .when(tab.status === "blocked" || tab.status === "done", (el) => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])));
+      }));
+  }
+
   // The pointer arriving on the bar, or leaving it.
   hover(on, cx) {
     if (on === this.onBar) return;
@@ -312,24 +387,27 @@ export default class Tabs {
     cx.notify();
   }
 
-  render() {
+  render(cx) {
     const t = theme();
+    if (this.menu) return this.renderMenu(t);
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
     // The active tab can change without the bar moving. Its id and its index are both compared:
     // a space switch can change one without the other.
     const active = shown.findIndex((c) => c.active);
+    const selected = shown[active]?.id;
     const ps = panes();
     // Square hover blocks, full bar height, like the tabs beside them: the width
     // follows the height, so the block stays square whatever the bar's height is.
     const button = (id, label, action) => div().id(id).aspect_square().h_full().flex_none().flex().items_center().justify_center().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(label);
     const item = (c, i) => {
-      const program = ps.find(p => p.tab === c.id && p.program?.agent)?.program ?? ps.find(p => p.tab === c.id)?.program;
-      const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
+      const lead = ps.find(p => p.tab === c.id && p.program?.agent) ?? ps.find(p => p.tab === c.id);
+      const program = lead?.program;
+      const name = tabLabel(c, lead);
       // Only the bottom edge is emphasised: every tab reserves the same 2px, transparent
       // while idle, so switching never moves a label.
-      return h_flex().id(`tab-${c.id}`).h_full().px(10).gap(7).items_center().flex_none().text_size(12.8)
+      const tab = h_flex().id(`tab-${c.id}`).h_full().px(10).gap(7).items_center().flex_none().text_size(12.8)
         .border_b(2).border_color(c.active ? t.accent : "#00000000")
         .bg(c.active ? t.raised : "#00000000").text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
@@ -344,6 +422,13 @@ export default class Tabs {
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/shell/icons/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])));
+      return h_flex().id(`tab-slot-${c.id}`).relative().h_full().items_center().flex_none()
+        .on_size_change((size, cx) => {
+          this.widths.set(c.id, size.width / settings().zoom);
+          if (active >= 0 && i <= active) { this.scroll.scroll_to_item(active); cx.notify(); }
+          this.measure(cx);
+        })
+        .child(tab);
     };
     const w = window(), bar = sidebar(), lights = layout()?.traffic_lights;
     // macOS draws its traffic lights over the bar, so the tabs leave them room.
@@ -355,15 +440,14 @@ export default class Tabs {
     const closeIcon = w?.platform === "windows"
       ? svg("mods/shell/icons/win-close.svg").size(16)
       : svg("mods/shell/icons/close.svg").size(13);
+    const winIcon = (name) => svg(`mods/shell/icons/win-${name}.svg`).size(w?.platform === "windows" ? 16 : 14);
     // No fill of its own, so the layout's backdrop shows through; only the active tab
     // and the hovered one are painted. No bottom border and no right padding: the
-    // active tab's edge meets the pane's focus hairline, and the window button meets
-    // the window's edge. Buttons appear only while the pointer is on the bar, and the
-    // id is what makes it hoverable at all — pointer state is tracked per element id.
-    // The tabs are laid out in a row of their own, so the wave starts exactly where the last one
-    // ends: an overflow scroll area here would stretch its children to its own width, which fed a
-    // wrong width back into whatever was measured from them. Overflowing tabs are clipped instead
-    // (the bar hides its overflow) and the wheel still steps through them.
+    // active tab's edge meets the pane's focus hairline, and the window controls meet
+    // the window's edge. Window controls appear when window().buttons is true; the +
+    // appears only while the pointer is on the bar, and the id is what makes it
+    // hoverable at all — pointer state is tracked per element id. The tab strip scrolls
+    // horizontally, and count buttons beside it open the list of tabs scrolled out of view.
     const view = this.view;
     const rates = view?.speed ?? [];
     // The band is drawn only while the pointer is away from the bar and a session is behind it; what
@@ -398,6 +482,29 @@ export default class Tabs {
             .absolute().top(0).left(0).right(0).bottom(0))
           .child(paint.paint_path(shape.line, t.accent).absolute().top(0).left(0).right(0).bottom(0)))
       : null;
+    const more = (side, hiddenIds) => div().id(`more-${side}`).h_full().px(7).flex_none().flex().items_center().rounded(6)
+      .text_size(11.5).font_medium().text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .accessibility_label(`${hiddenIds.length} more tabs`).tooltip(`${hiddenIds.length} more`)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click(() => openOverlay({ mod: "shell", kind: "popup", width: 220, height: Math.min(310, hiddenIds.length * 31 + 10), props: { part: "tabs", hidden: hiddenIds } }))
+      .child(side === "left" ? `‹ ${hiddenIds.length}` : `${hiddenIds.length} ›`);
+    if (selected !== this.selected || active !== this.selectedIndex) {
+      this.selected = selected;
+      this.selectedIndex = active;
+      if (active >= 0) this.scroll.scroll_to_item(active);
+    }
+    this.shown = shown;
+    const ids = new Set(shown.map(tab => tab.id));
+    for (const id of this.widths.keys()) if (!ids.has(id)) this.widths.delete(id);
+    if (!shown.length) {
+      this.measuring?.cancel();
+      this.measuring = null;
+      this.edges = { left: [], right: [] };
+    }
+    const stripKey = `${[...ids]}|${active}|${this.rowWidth}`;
+    if (stripKey !== this.stripKey) { this.stripKey = stripKey; this.measure(cx); }
+    const hiddenLeft = this.edges.left.filter(id => ids.has(id));
+    const hiddenRight = this.edges.right.filter(id => ids.has(id));
     return h_flex().id("tab-bar").size_full().min_w(0).pl(lightsPadding).items_center().overflow_hidden()
       .on_hover((on, cx) => this.hover(on, cx))
       .on_mouse_up("left", () => { this.pressed = null; })
@@ -405,11 +512,24 @@ export default class Tabs {
       // that reports nothing held finishes the job. Passive: it cannot disturb the release itself.
       .on_window_mouse_move((e) => { if (e.pressed_button !== "left") this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))
+      .on_size_change(({ width }, cx) => {
+        if (width === this.rowWidth) return;
+        this.rowWidth = width;
+        this.measure(cx);
+        cx.notify();
+      })
       .when(Boolean(bar?.hidden), (el) => el.child(button("restore-sidebar", svg("mods/shell/icons/sidebar.svg").size(15), toggleSidebar)))
-      .child(h_flex().id("tab-strip").flex_none().h_full().items_center()
-        .children(shown.map(item)))
+      .when(hiddenLeft.length > 0, (el) => el.child(more("left", hiddenLeft)))
+      .child(div().relative().flex_initial().min_w(0).h_full()
+        .child(h_flex().id("tab-strip").h_full().items_center().overflow_x_scroll().track_scroll(this.scroll)
+          .on_size_change((_size, cx) => this.measure(cx))
+          .children(shown.map(item))))
+      .when(hiddenRight.length > 0, (el) => el.child(more("right", hiddenRight)))
       .when(this.barTools, el => el.child(button("tab-new", "+", () => openOverlay({ mod: OVERLAYS.newTab, kind: "popup", width: 250, height: 512 }))))
       .child(wave ?? div().flex_1())
-      .when(this.barTools && Boolean(w?.buttons), el => el.child(button("close-window", closeIcon, () => run("window.close"))));
+      .when(Boolean(w?.buttons), (el) => el.child(h_flex().h_full().self_end().flex_none().items_center()
+        .child(button("minimize", winIcon("min"), () => run("window.minimize")))
+        .child(button("maximize", winIcon(w.maximized ? "restore" : "max"), () => run("window.maximize")))
+        .child(button("close-window", closeIcon, () => run("window.close")))));
   }
 }
