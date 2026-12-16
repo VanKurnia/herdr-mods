@@ -42,6 +42,7 @@
       "path": "../herdr-van",
       "include": [
         "layouts/herdr-van.json",
+        "preview.png",
         "themes/tokyo-night.json",
         "backgrounds/tokyo-grid.png",
         "programs.json",
