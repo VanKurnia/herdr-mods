@@ -9,9 +9,15 @@ import { spaces, panes, agents, run, openOverlay, theme, window, layout, setting
 import { hidden, park, sidebar, toggleSidebar, userHome } from "./lib.js";
 import { OVERLAYS } from "./links.js";
 
-// Where pi keeps one session log per folder: `sessions/--C--Users-ivan-app--`, the path with its
-// separators and drive colon turned to dashes.
-const sessionsFor = (cwd) => `${userHome()}/.pi/agent/sessions/--${cwd.replace(/[:\\/]/g, "-")}--`;
+// Where Pi and PiG each keep one session log per folder: `sessions/--C--Users-ivan-app--`,
+// the path with its separators and drive colon turned to dashes.
+const sessionsFor = (root, cwd) => `${root}/--${cwd.replace(/[:\\/]/g, "-")}--`;
+const sessionsRoot = (agent) => {
+  const key = agent?.program?.key;
+  if (key === "pig" || agent?.app === "pig" || agent?.program?.name === "PiG") return `${userHome()}/.pig/agent/sessions`;
+  if (key === "pi" || agent?.app === "pi" || agent?.program?.name === "Pi") return `${userHome()}/.pi/agent/sessions`;
+  return null;
+};
 
 const FLOOR = 60; // tok/s the box always spans, so a quiet stretch does not fill it
 const SETTLE_MS = 600; // writes arrive in bursts; a burst is one message
@@ -139,10 +145,11 @@ export default class Tabs {
       for (;;) {
         const agent = agents().find((a) => a.focused) ?? null;
         const cwd = agent ? focused()?.cwd ?? null : null;
-        // The wave is pi's or it is nothing: another agent in the same folder (opencode beside pi,
-        // say) has no log here, and pi's last run is not its rate.
-        const follows = Boolean(agent && cwd) && agent.program?.name === "Pi";
-        const next = follows ? `${agent.address}|${cwd}` : null;
+        // The wave is Pi/PiG's or it is nothing: another agent in the same folder (opencode
+        // beside it, say) has no log here, and its last run is not its rate.
+        const root = sessionsRoot(agent);
+        const follows = Boolean(agent && cwd && root);
+        const next = follows ? `${agent.address}|${root}|${cwd}` : null;
         if (next !== key) {
           key = next;
           this.follows = follows;
@@ -157,7 +164,7 @@ export default class Tabs {
           await park(cx, 2000);
           continue;
         }
-        const dir = sessionsFor(cwd);
+        const dir = sessionsFor(root, cwd);
         // Armed before the read, so a write that lands while speedtail runs is still seen.
         if (!watch) {
           try {
