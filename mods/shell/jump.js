@@ -150,7 +150,7 @@ export default class Jump extends View {
         .pt(8)
         .items_center()
         .text_color(t.accent)
-        .child(sectionTitle(t, { label: r.label, tone: t.accent, icon, right: div().text_color(t.dim).child(String(count)) }));
+        .child(sectionTitle(t, { label: r.label, tone: t.accent, icon, right: div().pl(12).text_color(t.dim).child(String(count)) }));
     };
 
     // A space, or a stored workspace, as the sidebar's card: its tile in a frame, its name, and

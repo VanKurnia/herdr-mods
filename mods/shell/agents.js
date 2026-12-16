@@ -6,7 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, settings, layoutOptions } from "herdr";
-import { hidden, narrow, icon, menuCard, spaceColors, spaceFill, sectionTitle, treeLines, findBlock } from "./lib.js";
+import { hidden, narrow, icon, menuCard, spaceColors, spaceFill, sectionTitle, treeLines, findBlock, FadeBank } from "./lib.js";
 import { armed } from "./links.js";
 import { lookOf } from "./looks.js";
 import { FOOTER } from "./keys.js";
@@ -123,6 +123,7 @@ export default class Agents {
     // The surfaces the pointer can be on inside this section, each reporting its own hover; the
     // header's sort button shows while any of them holds it. See pointAt().
     this.pointed_on = { section: false, header: false, list: false };
+    this.fades = new FadeBank();
     // Each agent's last state and when it changed (ms), kept across restarts. A damaged value is
     // dropped rather than thrown: losing the ages is cheap, losing the list is not.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
@@ -520,6 +521,13 @@ export default class Agents {
         isPinned ? "Unpin" : "Pin to the top",
         () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }),
       );
+      const pinW = 16;
+      this.fades.to(`pin:${a.address}`, hot ? 1 : 0, cx);
+      const pinFade = this.fades.get(`pin:${a.address}`);
+      const foldWant = subs.length > 0 && (folded || hot);
+      this.fades.to(`fold:${a.address}`, foldWant ? 1 : 0, cx);
+      const foldFade = this.fades.get(`fold:${a.address}`);
+      const foldW = 17 + (folded ? 3 + String(subs.length).length * 6 : 0);
       // The card on one line: the space's spine, the program's mark, the name, and at the
       // right whatever the row can say about it. Square on the left so the spine meets the
       // fill edge to edge; rounded on the right.
@@ -590,8 +598,15 @@ export default class Agents {
             .when(Boolean(machine), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(machine)))
             .child(div().flex_1())
             // The sub-agent chevron shows only while the pointer is on its row.
-            .when((hot || folded) && subs.length > 0, (el) => el.child(fold(a, subs, folded, forced)))
-            .when(hot, (el) => el.child(pin))
+            .when(foldFade > 0, (el) => el.child(
+              div().h_full().flex_none().flex().items_center().justify_end().overflow_x_hidden()
+                .w(Math.round(foldW * foldFade)).opacity(foldFade)
+                .child(div().w(foldW).h_full().flex_none().flex().items_center().justify_end()
+                  .child(fold(a, subs, folded, forced)))))
+            .when(pinFade > 0, (el) => el.child(
+              div().h_full().flex_none().flex().items_center().justify_end().overflow_x_hidden()
+                .w(Math.round(pinW * pinFade)).opacity(pinFade)
+                .child(div().w(pinW).h_full().flex_none().flex().items_center().justify_end().child(pin))))
             .when(!hot && Boolean(when), (el) =>
               el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(duration(now - when))),
             )
@@ -643,7 +658,7 @@ export default class Agents {
           // The same 14px mark and the same 6px gap the AGENTS title uses, so a group's name
           // starts exactly where the section's name does. The other look draws a plain dot.
           ...(paper ? { icon: "mods/shell/icons/striped-mark.svg" } : {}),
-          right: h_flex().gap(6).items_center()
+          right: h_flex().pl(12).gap(6).items_center()
             .child(div().text_color(t.dim).child(String(g.members.length)))
             .when(!open, (el) => el
               .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
@@ -676,6 +691,24 @@ export default class Agents {
       this.scrolled = at;
       this.scroll.scroll_to_item(at);
     }
+    // The header's sort button shares one fade: it shows while the pointer is anywhere in
+    // the section, and its slot (the 6px lead included) grows from zero.
+    this.fades.to("sort", this.pointed() ? 1 : 0, cx);
+    const sortFade = this.fades.get("sort");
+    const sortW = 12 + 14;
+    const sortRight = sortFade > 0
+      ? div().h(14).flex_none().flex().items_center().justify_end().overflow_x_hidden()
+        .w(Math.round(sortW * sortFade)).opacity(sortFade)
+        .child(div().w(sortW).h(14).flex_none().flex().items_center().justify_end().pl(12)
+          .child(div()
+            .id("ag-sort")
+            .text_size(11)
+            .text_color(t.dim)
+            .hover((s) => s.text_color(t.foreground))
+            .on_click(() => openOverlay({ mod: "shell", kind: "popup", width: 200, height: 140, props: { menu: "sort" } }))
+            .tooltip(`Sort agents: ${sort.label}`)
+            .child(svg(`mods/shell/icons/${sort.icon}.svg`).size(14))))
+      : null;
 
     return v_flex()
       .id("sidebar-agents")
@@ -712,14 +745,7 @@ export default class Agents {
               label: "Agents",
               tone: t.accent,
               icon: "mods/shell/icons/robot.svg",
-              right: this.pointed() ? div()
-                .id("ag-sort")
-                .text_size(11)
-                .text_color(t.dim)
-                .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "shell", kind: "popup", width: 200, height: 140, props: { menu: "sort" } }))
-                .tooltip(`Sort agents: ${sort.label}`)
-                .child(svg(`mods/shell/icons/${sort.icon}.svg`).size(14)) : null,
+              right: sortRight,
             })),
         ),
       )

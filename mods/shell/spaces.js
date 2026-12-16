@@ -5,7 +5,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, notify, settings, props } from "herdr";
-import { avatar, folderName, framed, hidden, nameLine, narrow, place, spaceAvatar, spaceColors, spaceFill, spaceIcons, icon, leadingEmoji, sectionTitle, treeLines } from "./lib.js";
+import { avatar, folderName, framed, hidden, nameLine, narrow, place, spaceAvatar, spaceColors, spaceFill, spaceIcons, icon, leadingEmoji, sectionTitle, treeLines, FadeBank } from "./lib.js";
 import { readDoc, snapshotDoc, saveSpace, saveAuto, adoptNames, signature, list, writeList, liveRecords, MODE, dropRecord, openWorkspace } from "./workspace.js";
 import { procsOf, liveByAddress, syncProcs, stopProc, forgetProc, rerunProc } from "./runner.js";
 import { listIcons, pickerHeight } from "./iconPicker.js";
@@ -76,6 +76,7 @@ export default class Spaces {
     // buttons are drawn while any of them holds it, so they belong to the spaces section and not to
     // the sidebar. See pointAt().
     this.pointed_on = { section: false, header: false, list: false };
+    this.fades = new FadeBank();
     this.machines = [];
     // The panel's own fade, and the height it rests at while a slide has it (see syncFade and
     // the footer's height protocol in chrome.js). A look that does not fade keeps 1 and never
@@ -376,14 +377,14 @@ export default class Spaces {
   // The rows, under a header per machine once one isn't this computer. One array, with
   // `this.activeAt` marking where the active space's card landed: headers, loading and empty rows
   // sit between the cards, so that number is not the space's index.
-  grouped(t, collapsed) {
+  grouped(t, collapsed, cx) {
     const rows = this.ordered();
     const out = [];
     this.activeAt = -1; // the active space's row, -1 when no drawn row is the active space
     // Runners live inside their space's card, so a row draws itself alone.
     const draw = (r) => {
       if (r.w.active) this.activeAt = out.length;
-      out.push(collapsed ? this.compact(r, t) : this.row(r, t));
+      out.push(collapsed ? this.compact(r, t) : this.row(r, t, cx));
     };
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name)])].sort();
     const loading = m => {
@@ -457,17 +458,21 @@ export default class Spaces {
 
   // A space as a card: its picture in a frame, its name, its git tail where git has one,
   // and its runners under a divider — they belong to the space, so they sit inside it.
-  row({ w, i, g, tree }, t) {
+  row({ w, i, g, tree }, t, cx) {
     const key = `space-${w.id}`;
     const fill = spaceFill(t, w);
     const rec = this.records.get(w.id);
     const tail = g ? this.gitLine(g, tree, w.name, t) : null;
     const procs = procsOf(w.id);
-    const runners = this.procRows(w, procs, t);
+    const runners = this.procRows(w, procs, t, cx);
     // A runner's hover arrives as the card's leaves: pointing at a row below the name
     // must still count as pointing at the card.
     const pointed = this.hoverRow === key || procs.some((p) => this.hoverSub === runnerKey(p));
-    const actions = () => h_flex().gap(2).items_center()
+    const actionCount = (shared(MODE) ?? "active") === "all" ? 3 : 2;
+    const actionW = actionCount * 18 + (actionCount - 1) * 2;
+    this.fades.to(`space:${w.id}`, pointed ? 1 : 0, cx);
+    const fade = this.fades.get(`space:${w.id}`);
+    const actions = () => h_flex().flex_none().gap(2).items_center()
       .child(rowButton(t, `space-icon-${w.id}`, "square-pen", "Icon", (cx) =>
         this.pickIcon({ space: w.id, record: rec?.id, name: w.name, icon: this.icons.get(w.id) ?? null, fill }, cx)))
       .child(rowButton(t, `space-save-${w.id}`, "layers", "Save as workspace", (cx) => { this.saveLive(w.id); this.clearHover(cx); }))
@@ -525,7 +530,7 @@ export default class Spaces {
               .min_w(0)
               .gap(1)
               .justify_center()
-              .child(nameLine(t, w.name, t.foreground, pointed, actions))
+              .child(nameLine(t, w.name, t.foreground, pointed, actions, fade, actionW))
               // Only where git has something to say; a card is content-sized, so an empty
               // tail would be padding pretending to be information.
               .when(tail, (el) => el.child(h_flex().h(14).min_w(0).items_center().child(tail))),
@@ -560,7 +565,7 @@ export default class Spaces {
   // A space's runners, in the geometry the agents list gives a sub-agent: a hairline
   // elbow turning out of the card's name column, the process's name, and its outcome at
   // the right. A process reports no status of its own, so the outcome is the story.
-  procRows(w, recs, t) {
+  procRows(w, recs, t, cx) {
     return recs.map((rec, n) => {
       const term = this.live?.get(rec.address);
       const pic = icon(term?.program, 13, t.foreground);
@@ -574,6 +579,18 @@ export default class Spaces {
         : ["clock", t.dim];
       const last = n === recs.length - 1;
       const key = runnerKey(rec);
+      const hover = this.hoverSub === key;
+      const buttonCount = term ? 2 : 3;
+      const buttonW = buttonCount * 18 + (buttonCount - 1) * 2;
+      this.fades.to(`runner:${rec.id}`, hover ? 1 : 0, cx);
+      const fade = this.fades.get(`runner:${rec.id}`);
+      const buttons = () => h_flex().flex_none().gap(2).items_center()
+        .child(rowButton(t, `runner-rename-${rec.id}`, "square-pen", "Rename", (cx) => {
+          openOverlay({ mod: "shell", props: { part: "runner", space: w.id, id: rec.id }, kind: "dialog", width: 380, frame: "none" });
+          this.clearHover(cx);
+        }))
+        .when(!term, (row) => row.child(rowButton(t, `runner-rerun-${rec.id}`, "refresh", "Run it again", (cx) => { rerunProc(rec); this.clearHover(cx); }, t.ansi11)))
+        .child(rowButton(t, `runner-${term ? "stop" : "forget"}-${rec.id}`, "x", term ? "Stop" : "Forget", (cx) => { (term ? stopProc(rec) : forgetProc(rec)); this.clearHover(cx); }, t.ansi1));
       return h_flex().id(key).pl(9).pr(7).h(18).flex_none().items_center().text_size(11.5)
         .hover((s) => s.bg(t.hover))
         .tooltip(rec.ended?.code ? `${rec.cmd} · exited ${rec.ended.code}` : rec.cmd)
@@ -588,19 +605,16 @@ export default class Spaces {
         .child(div().flex_1().truncate().text_color(t.muted).child(rec.name))
         .when(term, (el) => el.child(svg("mods/shell/icons/spinner.svg").size(11).flex_none().text_color(color).spin(900)))
         .when(!term, (el) => el.child(svg(`mods/shell/icons/${glyph}.svg`).size(11).flex_none().text_color(color)))
-        .when(this.hoverSub === key, (el) => el.child(h_flex().gap(2).items_center()
-          .child(rowButton(t, `runner-rename-${rec.id}`, "square-pen", "Rename", (cx) => {
-            openOverlay({ mod: "shell", props: { part: "runner", space: w.id, id: rec.id }, kind: "dialog", width: 380, frame: "none" });
-            this.clearHover(cx);
-          }))
-          .when(!term, (row) => row.child(rowButton(t, `runner-rerun-${rec.id}`, "refresh", "Run it again", (cx) => { rerunProc(rec); this.clearHover(cx); }, t.ansi11)))
-          .child(rowButton(t, `runner-${term ? "stop" : "forget"}-${rec.id}`, "x", term ? "Stop" : "Forget", (cx) => { (term ? stopProc(rec) : forgetProc(rec)); this.clearHover(cx); }, t.ansi1))));
+        .when(fade > 0, (el) => el.child(
+          div().h_full().flex_none().flex().items_center().justify_end().overflow_x_hidden()
+            .w(Math.round(buttonW * fade)).opacity(fade)
+            .child(div().w(buttonW).h_full().flex_none().flex().items_center().justify_end().child(buttons()))));
     });
   }
 
   // Saved workspaces with no live space behind them: muted, below the live
   // rows, never draggable.
-  savedRows(t, collapsed) {
+  savedRows(t, collapsed, cx) {
     const mode = shared(MODE) ?? "active";
     if (mode !== "all") return [];
     const live = new Set(spaces().map(s => s.id));
@@ -622,24 +636,31 @@ export default class Spaces {
         .on_click((_e, cx) => openWorkspace(r, cx))
         .on_hover((on, cx) => this.setHover("hoverRow", `workspace-${r.id}`, on, cx))
         .child(avatar(t.dim, stored(r), t.chrome, r.icon))
-      : v_flex()
-        .id(`workspace-${r.id}`)
-        .mb(5).flex_none()
-        .border(1).border_color(t.border).bg(t.chrome + "99")
-        .hover((s) => s.border_color(t.input))
-        .on_click((_e, cx) => openWorkspace(r, cx))
-        .on_hover((on, cx) => this.setHover("hoverRow", `workspace-${r.id}`, on, cx))
-        .child(
-          h_flex()
-            .p(5)
-            .gap(8)
-            .items_center()
-            .child(framed(t, avatar(t.dim, stored(r), t.chrome, r.icon, 32)))
-            .child(nameLine(t, stored(r), t.muted, this.hoverRow === `workspace-${r.id}`, () => h_flex().gap(2).items_center()
-              .child(rowButton(t, `workspace-icon-${r.id}`, "square-pen", "Icon", (cx) =>
-                this.pickIcon({ record: r.id, name: r.name, icon: r.icon, fill: t.dim }, cx)))
-              .child(rowButton(t, `workspace-forget-${r.id}`, "x", "Forget this workspace", (cx) => { dropRecord(r.id); this.clearHover(cx); }))).flex_1()),
-        );
+      : (() => {
+        const key = `workspace-${r.id}`;
+        const hovered = this.hoverRow === key;
+        this.fades.to(`saved:${r.id}`, hovered ? 1 : 0, cx);
+        const fade = this.fades.get(`saved:${r.id}`);
+        const actions = () => h_flex().flex_none().gap(2).items_center()
+          .child(rowButton(t, `workspace-icon-${r.id}`, "square-pen", "Icon", (cx) =>
+            this.pickIcon({ record: r.id, name: r.name, icon: r.icon, fill: t.dim }, cx)))
+          .child(rowButton(t, `workspace-forget-${r.id}`, "x", "Forget this workspace", (cx) => { dropRecord(r.id); this.clearHover(cx); }));
+        return v_flex()
+          .id(key)
+          .mb(5).flex_none()
+          .border(1).border_color(t.border).bg(t.chrome + "99")
+          .hover((s) => s.border_color(t.input))
+          .on_click((_e, cx) => openWorkspace(r, cx))
+          .on_hover((on, cx) => this.setHover("hoverRow", key, on, cx))
+          .child(
+            h_flex()
+              .p(5)
+              .gap(8)
+              .items_center()
+              .child(framed(t, avatar(t.dim, stored(r), t.chrome, r.icon, 32)))
+              .child(nameLine(t, stored(r), t.muted, hovered, actions, fade, 38).flex_1()),
+          );
+      })();
     return [head, ...recs.map(row)];
   }
 
@@ -703,7 +724,7 @@ export default class Spaces {
     if (this.snap[w.id]) close(); else saveSpace(w.id).then(close);
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const look = lookOf(props());
     const collapsed = narrow();
@@ -733,7 +754,7 @@ export default class Spaces {
       .tooltip(mode === "all" ? "Showing saved workspaces" : "Showing open spaces")
       .on_click(() => setShared(MODE, mode === "all" ? "active" : "all"))
       .child(svg("mods/shell/icons/layers.svg").size(13));
-    const list = this.grouped(t, collapsed);
+    const list = this.grouped(t, collapsed, cx);
     // Reveal the active space only when the active space itself changes. Scrolling or a
     // list reflow must not pull the view back to it.
     const active = sp.find((s) => s.active)?.id ?? null;
@@ -744,6 +765,17 @@ export default class Spaces {
     // The panel's fade follows the shared target the brand sets while it slides this block. Read
     // here, once per render, so the branch below is the only one that carries it.
     if (look.fadeSpaces) this.syncFade();
+    // The header's buttons share one fade key: they show while the pointer is anywhere in the
+    // section, and their whole slot (gap included) grows from zero so no fixed gap pops in.
+    this.fades.to("header", this.pointed() ? 1 : 0, cx);
+    const headerFade = this.fades.get("header");
+    const headerW = 12 + 22 + 4 + 22;
+    const headerRight = headerFade > 0
+      ? div().h(22).flex_none().flex().items_center().justify_end().overflow_x_hidden()
+        .w(Math.round(headerW * headerFade)).opacity(headerFade)
+        .child(h_flex().w(headerW).h(22).flex_none().items_center().justify_end().pl(12)
+          .child(h_flex().gap(4).items_center().child(modeBtn).child(add)))
+      : null;
     return v_flex().id("sidebar-spaces").size_full().min_h(0).text_size(13)
       // The look that fades this panel also has its height slid by the brand's animator, which
       // needs to know how tall the panel is at rest, and is the one where a pointer here has to
@@ -769,12 +801,12 @@ export default class Spaces {
           label: "Spaces",
           tone: t.accent,
           icon: "mods/shell/icons/monitor.svg",
-          right: this.pointed() ? h_flex().gap(4).items_center().child(modeBtn).child(add) : null,
+          right: headerRight,
         }))))
       .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         .on_hover((on, cx) => this.pointAt("list", on, cx))
         .hover(s => s)
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; cx.notify(); })
-        .children([...list, ...this.savedRows(t, collapsed)]));
+        .children([...list, ...this.savedRows(t, collapsed, cx)]));
   }
 }

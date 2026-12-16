@@ -4,7 +4,7 @@
 
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, closeOverlay, home, layout, layoutOptions, props, run, shared, setShared, spaces, window } from "herdr";
+import { appHome, checking, closeOverlay, home, layout, layoutOptions, props, run, shared, setShared, spaces, window } from "herdr";
 
 // This layout's first block, so no tree walk is needed.
 export const sidebar = () => layout()?.children?.find((n) => n.id === "sidebar");
@@ -177,28 +177,86 @@ export const treeLines = (t, lines, height) => div()
 export const framed = (t, content) => div().flex_none().p(2).border(1).border_color(t.border).child(content);
 
 // A card's name line: the name, and while the pointer is on the card the buttons that act
-// on it. They share the line, so nothing moves or grows when they come and go.
-export const nameLine = (t, name, color, pointed, buttons) => h_flex().h(17).min_w(0).gap(4).items_center()
+// on it. The slot fades and grows over 200ms; `width` is the buttons' own width and the
+// 4px gap is included in the animated slot so hiding it leaves no fixed gap behind.
+export const nameLine = (t, name, color, pointed, buttons, fade = pointed ? 1 : 0, width = 0) => h_flex().h(17).min_w(0).items_center()
   .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().text_color(color).child(name))
-  .when(pointed, (el) => el.child(buttons()));
+  .when(fade > 0 && Boolean(buttons), (el) => el.child(
+    div().h_full().flex_none().flex().items_center().justify_end().overflow_x_hidden()
+      .w(Math.round((width + 4) * fade)).opacity(fade)
+      .child(div().w(width + 4).h_full().flex_none().flex().items_center().justify_end().pl(4).child(buttons()))));
 
 // A section's title: a mark in its colour, its name in small caps, then a hairline rule that
 // takes the rest of the width, and whatever the section puts at its right. The mark is a glyph
 // where the section has one, else a square. The name takes the colour it is given, so a row can
-// lighten it on hover.
+// lighten it on hover. The right node owns any spacing before itself so it can fade from zero
+// width without a fixed gap popping in first.
 export const sectionTitle = (t, { label, icon, tone = t.dim, right }) => h_flex()
   .flex_1()
   .min_w(0)
-  .gap(6)
   .items_center()
-  .text_size(11)
-  .font_semibold()
-  .child(icon
-    ? svg(icon).size(14).flex_none().text_color(tone)
-    : div().size(7).flex_none().rounded(2).bg(tone))
-  .child(div().min_w(0).flex_shrink(1).truncate().child(label.toUpperCase()))
-  .child(div().flex_1().min_w(12).h(1).bg(tone + "55"))
-  .when(Boolean(right), (el) => el.child(h_flex().pl(6).child(right)));
+  .child(h_flex()
+    .flex_1()
+    .min_w(0)
+    .gap(6)
+    .items_center()
+    .text_size(11)
+    .font_semibold()
+    .child(icon
+      ? svg(icon).size(14).flex_none().text_color(tone)
+      : div().size(7).flex_none().rounded(2).bg(tone))
+    .child(div().min_w(0).flex_shrink(1).truncate().child(label.toUpperCase()))
+    .child(div().flex_1().min_w(12).h(1).bg(tone + "55")))
+  .when(Boolean(right), (el) => el.child(right));
+
+// One 200ms fade bank per mod copy: keys are small ids, values 0..1. A single 16ms
+// clock starts only while a value is moving, then cancels itself, so hidden and idle
+// sidebars pay no redraws. Call `to` from render for whatever the pointer decides; draw
+// a key's opacity/width with `get`.
+export class FadeBank {
+  constructor() {
+    this.value = new Map();
+    this.target = new Map();
+    this.from = new Map();
+    this.at = new Map();
+    this.timer = null;
+  }
+  get(key) {
+    return this.value.get(key) ?? 0;
+  }
+  to(key, target, cx) {
+    if (checking() || !cx) return;
+    if (this.target.get(key) === target) return;
+    const current = this.value.get(key) ?? 0;
+    this.target.set(key, target);
+    this.from.set(key, current);
+    this.value.set(key, current);
+    if (current === target) {
+      this.at.delete(key);
+    } else {
+      this.at.set(key, Date.now());
+    }
+    if (this.timer || this.at.size === 0) return;
+    this.timer = cx.timer.every(16, (cx) => {
+      const now = Date.now();
+      let changed = false;
+      for (const [k, target] of this.target) {
+        const at = this.at.get(k);
+        if (at === undefined) continue;
+        const from = this.from.get(k) ?? 0;
+        const p = Math.min(1, (now - at) / 200);
+        this.value.set(k, p >= 1 ? target : from + (target - from) * p);
+        if (p >= 1) this.at.delete(k);
+        changed = true;
+      }
+      if (changed) cx.notify();
+      if (this.at.size === 0) {
+        this.timer?.cancel();
+        this.timer = null;
+      }
+    });
+  }
+}
 
 // Where a space is now: the folder of the pane it shows, else any pane in its
 // tabs, else where it was made. `ps` is panes(), read once by the caller.

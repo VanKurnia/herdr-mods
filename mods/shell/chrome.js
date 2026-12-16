@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, run, props, window, updates, exec, readTextFile, watchFolder, appHome, shared, setShared, checking } from "herdr";
-import { findBlock, narrow, toggleSidebar } from "./lib.js";
+import { findBlock, narrow, toggleSidebar, FadeBank } from "./lib.js";
 import { MEDIA, GIF, OVERLAYS, armed } from "./links.js";
 import { lookOf } from "./looks.js";
 import { ANIM, FOOTER, FOOT_FADE, FOOT_AT, MEDIA_FADE, SPACES_FADE, SPACES_H } from "./keys.js";
@@ -75,6 +75,7 @@ const SPACES_FALLBACK_H = 240;
 
 export default class Chrome {
   init(_props, cx) {
+    this.fades = new FadeBank();
     // Whether the pointer is on the transport slot. The footer shows the elapsed time there while the
     // pointer is away and the prev / play-pause / next buttons while it is on it: one slot, two faces,
     // so the buttons cost no width when they are not wanted.
@@ -323,14 +324,14 @@ export default class Chrome {
     cx.notify();
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     const collapsed = narrow();
     const look = lookOf(props());
     if (props()?.part === "footer") {
       // The paper look draws the footer as a panel of its own (see paperFooter); without a
       // silhouette it is the plain row below.
-      if (look.footer.silhouette) return this.paperFooter(t, collapsed, look.footer);
+      if (look.footer.silhouette) return this.paperFooter(t, collapsed, look.footer, cx);
       // The prefix mod publishes its waiting state; the badge is that state and
       // nothing else, so an idle footer says nothing about the prefix.
       const prefixArmed = armed();
@@ -344,8 +345,10 @@ export default class Chrome {
       // The media mod publishes what its transport draws: this footer cannot read its payload.
       const now = shared(MEDIA.state);
       const playing = mediaOn && now?.session && !now.stale;
+      this.fades.to("transport", playing && this.transportHover ? 1 : 0, cx);
+      const transportFade = this.fades.get("transport");
       const transport = playing
-        ? h_flex().id("media-transport").w(TRANSPORT_W).h(26).flex_none().items_center().justify_end().gap(0)
+        ? h_flex().id("media-transport").relative().w(TRANSPORT_W).h(26).flex_none().items_center().justify_end().gap(0)
           // The whole slot is the hover target, clock included: moving onto the time is what reveals the
           // buttons, and leaving it is what brings the time back.
           .on_hover((on, cx) => {
@@ -353,8 +356,9 @@ export default class Chrome {
             this.transportHover = on;
             cx.notify();
           })
-          .when(!this.transportHover, el => el.child(div().text_size(10).text_color(t.muted).child(clock(now.pos))))
-          .when(this.transportHover, el => el
+          .child(div().absolute().right(0).top(0).bottom(0).flex().items_center().opacity(1 - transportFade)
+            .child(div().text_size(10).text_color(t.muted).child(clock(now.pos))))
+          .child(div().absolute().right(0).top(0).bottom(0).flex().items_center().gap(0).opacity(transportFade)
             .child(this.button("media-prev", svg(MEDIA.icon("prev")).size(11), () => run(MEDIA.commands.prev)))
             .child(this.button("media-toggle", svg(MEDIA.icon(now.playing ? "pause" : "play")).size(11), () => run(MEDIA.commands.toggle)))
             .child(this.button("media-next", svg(MEDIA.icon("next")).size(11), () => run(MEDIA.commands.next))))
@@ -397,6 +401,8 @@ export default class Chrome {
     // The brand's buttons are drawn only while the pointer is on the brand's own row: the search and
     // the sidebar toggle belong to this corner, not to the whole sidebar.
     const pointed = this.blockHover === true;
+    this.fades.to("brand", pointed ? 1 : 0, cx);
+    const brandFade = this.fades.get("brand");
     const macos = window()?.platform === "macos";
     // The spaces section, shown or folded away. `hidden` is the layout block's own state, so a fold
     // survives a restart and the agents section takes the height it frees.
@@ -410,7 +416,6 @@ export default class Chrome {
     const nameOnly = !lk.logo;
     // The rail has room for one mark: the logo, which becomes the sidebar's toggle
     // while the pointer is on the brand. On macOS the traffic lights fill that row.
-    const railLogo = !nameOnly && collapsed && !macos && !pointed;
     // On an ink fill the buttons are the negative too, and the fill is the ink itself: hover can
     // only swap the pair, which reads as a raised stamp rather than a tinted button.
     const tone = lk.negative ? { rest: t.background, hoverBg: t.background, hoverFg: t.foreground } : undefined;
@@ -442,7 +447,9 @@ export default class Chrome {
     // A name-only row keeps its name on the rail until the pointer arrives, then gives it to the one
     // button that unfolds the sidebar; a logo row always keeps the logo there.
     const showName = !collapsed || (nameOnly && !pointed);
-    return h_flex().id("sidebar-brand").size_full().pl(collapsed ? 0 : lk.pad).pr(collapsed ? 0 : 10).gap(lk.gap).items_center().text_size(lk.size)
+    const brandButtonsW = 3 * 26 + 2 * 4; // three 26px square buttons and their 4px gaps
+    const brandGroupW = lk.gap + brandButtonsW;
+    return h_flex().id("sidebar-brand").size_full().pl(collapsed ? 0 : lk.pad).pr(collapsed ? 0 : 10).items_center().text_size(lk.size)
       .when(lk.absoluteButtons, el => el.relative())
       .on_hover((on, cx) => {
         if (on === this.blockHover) return;
@@ -455,20 +462,29 @@ export default class Chrome {
       .when(collapsed, el => el.justify_center())
       .when(macos && !collapsed, el => el.pl(76))
       .when(showName, el => el.child(title))
-      .when(railLogo, el => el.child(svg(`mods/shell/icons/terminal.svg`).size(20).text_color(t.accent)))
+      // On the plain rail the logo crossfades into the sidebar toggle while the pointer is there.
+      .when(collapsed && !nameOnly && !macos, el => el.child(
+        div().relative().size(26).flex_none().flex().items_center().justify_center()
+          .child(div().absolute().top(0).left(0).size(26).flex().items_center().justify_center().opacity(1 - brandFade)
+            .child(svg(`mods/shell/icons/terminal.svg`).size(20).text_color(t.accent)))
+          .child(div().absolute().top(0).left(0).size(26).flex().items_center().justify_center().opacity(brandFade).child(buttons[2]))))
       // On the macOS rail the traffic lights fill the row, so the `b` key unfolds it there: the plain
       // rail shows its toggle everywhere else, and a name-only one has nowhere else to put it.
-      .when(pointed && collapsed && (nameOnly || !macos), el => el.child(buttons[2]))
+      .when(pointed && collapsed && nameOnly, el => el.child(buttons[2]))
       // Floating buttons never take room in the row, so the name keeps its place when they arrive.
-      .when(pointed && !collapsed && nameOnly, el => el.child(div().absolute().right(8).top(0).bottom(0).flex().items_center().gap(4).children(buttons)))
-      .when(pointed && !collapsed && !nameOnly, el => el.children(buttons));
+      .when(!collapsed && nameOnly && (pointed || brandFade > 0), el => el.child(
+        div().absolute().right(8).top(0).bottom(0).flex().items_center().gap(4).opacity(brandFade).children(buttons)))
+      .when(!collapsed && !nameOnly && (pointed || brandFade > 0), el => el.child(
+        div().h_full().flex_none().flex().items_center().justify_end().overflow_x_hidden()
+          .w(Math.round(brandGroupW * brandFade)).opacity(brandFade)
+          .child(h_flex().w(brandGroupW).h_full().flex_none().items_center().justify_end().pl(lk.gap).gap(4).children(buttons))));
   }
 
   // The paper footer: a panel of its own, surface filled with a 2px ink border, square corners,
   // and the bright silhouette two pixels right and three down — the same make as every other
   // panel of that look. `lk` is the look's footer tokens (looks.js): the silhouette colour is
   // the only thing the styles do not agree on.
-  paperFooter(t, collapsed, lk) {
+  paperFooter(t, collapsed, lk, cx) {
     // The opacity target comes from the brand, which also owns the height (see watchFooter);
     // this copy is not alive while the block has no height.
     this.syncFadeTo(shared(FOOT_FADE) === 0 ? 0 : 1);
@@ -483,18 +499,21 @@ export default class Chrome {
       .text_color(on ? t.accent : t.muted).cursor_pointer().tooltip(tip)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click(action).child(svg(icon).size(14));
+    this.fades.to("transport", playing && this.transportHover ? 1 : 0, cx);
+    const transportFade = this.fades.get("transport");
     // Right end of the row: the clock while the pointer is away, the three transport buttons
     // while it is on that slot — one slot, two faces, so the buttons cost no width when they
-    // are not wanted.
-    const transport = playing ? h_flex().id("media-transport").w(TRANSPORT_W).h(24).flex_none().items_center().justify_end().gap(0)
+    // are not wanted. Both faces crossfade in the fixed slot.
+    const transport = playing ? h_flex().id("media-transport").relative().w(TRANSPORT_W).h(24).flex_none().items_center().justify_end().gap(0)
       .hover((s) => s)
       .on_hover((on, cx) => {
         if (on === this.transportHover) return;
         this.transportHover = on;
         cx.notify();
       })
-      .when(!this.transportHover, (el) => el.child(div().text_size(10).text_color(t.muted).child(clock(now.pos))))
-      .when(this.transportHover, (el) => el
+      .child(div().absolute().right(0).top(0).bottom(0).flex().items_center().opacity(1 - transportFade)
+        .child(div().text_size(10).text_color(t.muted).child(clock(now.pos))))
+      .child(div().absolute().right(0).top(0).bottom(0).flex().items_center().gap(0).opacity(transportFade)
         .child(chip("media-prev", MEDIA.icon("prev"), "Previous", () => run(MEDIA.commands.prev), false, 24))
         .child(chip("media-toggle", MEDIA.icon(now.playing ? "pause" : "play"), now.playing ? "Pause" : "Play", () => run(MEDIA.commands.toggle), false, 24))
         .child(chip("media-next", MEDIA.icon("next"), "Next", () => run(MEDIA.commands.next), false, 24)))
