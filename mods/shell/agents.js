@@ -5,7 +5,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, settings } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, settings, layoutOptions } from "herdr";
 import { hidden, narrow, icon, menuCard, spaceColors, spaceFill, sectionTitle, treeLines, findBlock } from "./lib.js";
 import { armed } from "./links.js";
 import { lookOf } from "./looks.js";
@@ -58,6 +58,14 @@ const setName = (address, name) => {
   else delete next[address];
   setShared("agents.names", next);
 };
+const helperChoices = () => {
+  try {
+    const value = JSON.parse(localStorage.getItem("agents.helpers") ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+};
+const setHelperFolded = (address, folded) =>
+  localStorage.setItem("agents.helpers", JSON.stringify({ ...helperChoices(), [address]: folded }));
 // What an agent calls itself: its terminal's title, else what its tab or terminal carries.
 const ownTitle = (address) => {
   const a = agents().find((k) => k.address === address);
@@ -144,6 +152,12 @@ export default class Agents {
     const listed = new Set(list.map((a) => a.address));
     for (const [k, c] of Object.entries(this.changed)) if (!listed.has(k) && now - c.at > 30 * 86400000) delete this.changed[k];
     localStorage.setItem("changed", JSON.stringify(this.changed));
+    const choices = helperChoices();
+    const stale = Object.keys(choices).filter((k) => !listed.has(k) && !(k in this.changed));
+    if (stale.length) {
+      for (const k of stale) delete choices[k];
+      localStorage.setItem("agents.helpers", JSON.stringify(choices));
+    }
   }
 
   // One-time: the pin list used to be this mod's own. Each pin becomes the terminal's
@@ -420,31 +434,26 @@ export default class Agents {
     const rest = list.filter((a) => !a.pinned);
     list = [...pinned, ...rest];
     setAgentOrder(list.map((a) => a.address));
+    const choices = helperChoices();
+    const helpersFolded = layoutOptions().helpers === "folded";
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
-    const fold = (a, subs) => {
+    const fold = (a, subs, folded, forced) => {
       const sts = subs.map((s) => kidStatus(s.t, this.listed));
       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
-      const open = !this.folded.has(a.address);
       return div()
         .id(`fold-${a.address}`)
-        .h(16)
-        .px(3)
-        .gap(3)
-        .flex()
-        .items_center()
-        .rounded(4)
-        .text_size(11)
-        .text_color(open ? t.dim : (t[top] ?? t.dim))
-        .cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => {
-          cx.stop_propagation();
-          open ? this.folded.add(a.address) : this.folded.delete(a.address);
-          cx.notify();
-        })
-        .child(svg(`mods/shell/icons/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
-        .when(!open, (el) => el.child(String(subs.length)));
+        .h(16).px(3).gap(3).flex().items_center().rounded(4).text_size(11)
+        .text_color(folded ? (t[top] ?? t.dim) : t.dim)
+        .when(!forced, (el) => el.cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            setHelperFolded(a.address, !folded);
+            cx.notify();
+          }))
+        .child(svg(`mods/shell/icons/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none())
+        .when(folded, (el) => el.child(String(subs.length)));
     };
 
     // Line two is the agent: a name someone gave it, else the tab's own title, else what it
@@ -458,7 +467,7 @@ export default class Agents {
     };
     const labels = new Map(list.map((a) => [a.address, label(a)]));
 
-    const row = (a, i, subs, spine) => {
+    const row = (a, i, subs, spine, folded, forced) => {
       // The rail has room for a number and a mark, nothing else.
       if (collapsed) {
         return h_flex()
@@ -546,10 +555,10 @@ export default class Agents {
               el.child(
                 div()
                   .id(`agent-fold-${a.address}`)
-                  .when(subs.length > 0, (inner) =>
+                  .when(subs.length > 0 && !forced, (inner) =>
                     inner.on_click((_e, cx) => {
                       cx.stop_propagation();
-                      this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
+                      setHelperFolded(a.address, !folded);
                       cx.notify();
                     }),
                   )
@@ -581,7 +590,7 @@ export default class Agents {
             .when(Boolean(machine), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(machine)))
             .child(div().flex_1())
             // The sub-agent chevron shows only while the pointer is on its row.
-            .when(hot && subs.length > 0, (el) => el.child(fold(a, subs)))
+            .when((hot || folded) && subs.length > 0, (el) => el.child(fold(a, subs, folded, forced)))
             .when(hot, (el) => el.child(pin))
             .when(!hot && Boolean(when), (el) =>
               el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(duration(now - when))),
@@ -645,12 +654,14 @@ export default class Agents {
     let at = -1; // the row the focused agent itself stands on — a sub-agent has one of its own
     const add = (a, i) => {
       const subs = collapsed ? [] : this.tree(kidsOf, a.address);
+      const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
+      const folded = !forced && (choices[a.address] ?? helpersFolded);
       // A space's own colour, on the row and, dimmer, on the sub-agents under it — or, in a look
       // that draws one accent through the list, that same accent (see the header's tone).
       const spine = paper ? t.accent : spaceFill(t, { id: a.space });
       if (at < 0 && a.address === shown) at = rows.length;
-      rows.push(row(a, i, subs, spine));
-      if (this.folded.has(a.address)) return;
+      rows.push(row(a, i, subs, spine, folded, forced));
+      if (folded) return;
       for (const s of subs) {
         if (at < 0 && s.t.address === shown) at = rows.length;
         rows.push(this.subRow(t, s, shown, byPriority, spine));

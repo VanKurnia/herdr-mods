@@ -4,7 +4,7 @@
 
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, closeOverlay, home, layout, props, run, shared, setShared, spaces, window } from "herdr";
+import { appHome, closeOverlay, home, layout, layoutOptions, props, run, shared, setShared, spaces, window } from "herdr";
 
 // This layout's first block, so no tree walk is needed.
 export const sidebar = () => layout()?.children?.find((n) => n.id === "sidebar");
@@ -51,10 +51,19 @@ export const park = (cx, ms) => new Promise((done) => cx.timer.after(ms, done));
 
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
 export function toggleSidebar() {
-  const rail = narrow();
-  if (!rail) setShared("sidebar.width", sidebar()?.size?.px);
-  setShared("sidebar.collapsed", !rail);
-  run("layout.resize", { id: "sidebar", px: rail ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
+  const bar = sidebar();
+  if (!bar) return;
+  if (bar.hidden) {
+    run("layout.show", { id: "sidebar" });
+    return;
+  }
+  if (narrow()) {
+    run("layout.resize", { id: "sidebar", px: shared("sidebar.width") ?? 268 });
+    return;
+  }
+  setShared("sidebar.width", bar.size?.px);
+  if (layoutOptions().sidebar_button === "hide") run("layout.hide", { id: "sidebar" });
+  else run("layout.resize", { id: "sidebar", px: window()?.platform === "macos" ? 76 : 44 });
 }
 
 // Space avatars: one strong color per hue, the same wherever a space is drawn.
@@ -110,10 +119,18 @@ export const avatar = (fill, name, ink, icon, size = 24) => h_flex().size(size).
   .when(Boolean(icon), (el) => el.child(image(icon).w(size - 2).h(size - 2).flex_none()))
   .when(!icon, (el) => el.bg(fill).child(div().text_size(Math.round(size * 0.54)).font_bold().text_color(ink).child(leadingEmoji(name) ?? ([...name][0]?.toUpperCase() ?? "?"))));
 
-// A live space's tile: the icon it was given, else the letter on its colour. The one place that
-// decides which, so no row has to look its icon up itself. `icons` is spaceIcons(), read once.
-export const spaceAvatar = (t, s, icons, size = 24) =>
-  avatar(spaceFill(t, s), s.name, t.background, icons?.get(s.id) ?? null, size);
+// A live space's tile: the icon it was given, else a letter tile or colour mark from the
+// layout option. The one place that decides which, so no row has to look its icon up itself.
+// `icons` is spaceIcons(), read once.
+export const spaceAvatar = (t, s, icons, size = 24) => {
+  const icon = icons?.get(s.id) ?? null;
+  const fill = spaceFill(t, s);
+  if (icon || layoutOptions().space_marks !== "color") return avatar(fill, s.name, t.background, icon, size);
+  const emoji = leadingEmoji(s.name);
+  return h_flex().size(size).flex_none().items_center().justify_center()
+    .when(Boolean(emoji), (el) => el.child(div().text_size(Math.round(size * 0.54)).child(emoji)))
+    .when(!emoji, (el) => el.child(div().size(Math.round(size * 0.4)).rounded(3).bg(fill)));
+};
 
 // The name a folder goes by: its last segment, on Windows too. A workspace record saved before a
 // space's name came from spaces() has none of its own, and a blank row says nothing at all.

@@ -6,7 +6,7 @@
 import { div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, agents, run, openOverlay, theme, window, layout, settings, focused, appHome, exec, watchFolder, checking } from "herdr";
-import { hidden, park, sidebar, userHome } from "./lib.js";
+import { hidden, park, sidebar, toggleSidebar, userHome } from "./lib.js";
 import { OVERLAYS } from "./links.js";
 
 // Where pi keeps one session log per folder: `sessions/--C--Users-ivan-app--`, the path with its
@@ -405,6 +405,7 @@ export default class Tabs {
       // that reports nothing held finishes the job. Passive: it cannot disturb the release itself.
       .on_window_mouse_move((e) => { if (e.pressed_button !== "left") this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))
+      .when(Boolean(bar?.hidden), (el) => el.child(button("restore-sidebar", svg("mods/shell/icons/sidebar.svg").size(15), toggleSidebar)))
       .child(h_flex().id("tab-strip").flex_none().h_full().items_center()
         .children(shown.map(item)))
       .when(this.barTools, el => el.child(button("tab-new", "+", () => openOverlay({ mod: OVERLAYS.newTab, kind: "popup", width: 250, height: 512 }))))
