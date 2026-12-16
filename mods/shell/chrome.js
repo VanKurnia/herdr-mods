@@ -229,8 +229,13 @@ export default class Chrome {
       return;
     }
     setShared(SPACES_FADE, 1);
-    if (wasHidden) run("layout.show", { id });
     this.requestSize(id, from, rest, false, true);
+    if (wasHidden) {
+      // Put it in at zero height first, then show: otherwise the first paint after a restart
+      // could flash its authored height before the first animation tick.
+      run("layout.resize", { id, px: 0 });
+      run("layout.show", { id });
+    }
   }
 
   // The media panel, anchored at the footer: it grows up from 0 and comes back down to 0.
@@ -247,8 +252,11 @@ export default class Chrome {
       return;
     }
     setShared(MEDIA_FADE, 1);
-    if (wasHidden) run("layout.show", { id });
     this.requestSize(id, from, rest);
+    if (wasHidden) {
+      run("layout.resize", { id, px: 0 });
+      run("layout.show", { id });
+    }
   }
 
   // The sidebar's panel heights, animated. The brand is the part that is always drawn, so

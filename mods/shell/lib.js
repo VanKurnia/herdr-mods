@@ -195,13 +195,13 @@ export const sectionTitle = (t, { label, icon, tone = t.dim, right }) => h_flex(
   .flex_1()
   .min_w(0)
   .items_center()
+  .text_size(11)
+  .font_semibold()
   .child(h_flex()
     .flex_1()
     .min_w(0)
     .gap(6)
     .items_center()
-    .text_size(11)
-    .font_semibold()
     .child(icon
       ? svg(icon).size(14).flex_none().text_color(tone)
       : div().size(7).flex_none().rounded(2).bg(tone))
@@ -219,14 +219,33 @@ export class FadeBank {
     this.target = new Map();
     this.from = new Map();
     this.at = new Map();
+    this.seen = new Map();
     this.timer = null;
   }
   get(key) {
     return this.value.get(key) ?? 0;
   }
+  // Drop keys no longer rendered: removed spaces/agents leave their last 0..1 value behind.
+  pruneInactive(now) {
+    if (this.target.size <= 128) return;
+    for (const key of this.target.keys()) {
+      if (this.at.has(key)) continue;
+      if (now - (this.seen.get(key) ?? 0) > 120000) {
+        this.target.delete(key);
+        this.value.delete(key);
+        this.from.delete(key);
+        this.seen.delete(key);
+      }
+    }
+  }
   to(key, target, cx) {
     if (checking() || !cx) return;
-    if (this.target.get(key) === target) return;
+    const now = Date.now();
+    this.seen.set(key, now);
+    if (this.target.get(key) === target) {
+      this.pruneInactive(now);
+      return;
+    }
     const current = this.value.get(key) ?? 0;
     this.target.set(key, target);
     this.from.set(key, current);
@@ -234,8 +253,9 @@ export class FadeBank {
     if (current === target) {
       this.at.delete(key);
     } else {
-      this.at.set(key, Date.now());
+      this.at.set(key, now);
     }
+    this.pruneInactive(now);
     if (this.timer || this.at.size === 0) return;
     this.timer = cx.timer.every(16, (cx) => {
       const now = Date.now();

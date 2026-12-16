@@ -19,11 +19,10 @@
 //   silhouette        the colour of the bright edge drawn behind the row, or null for a row
 //                     that sits directly on the layout (the theme's own panel edge instead)
 //
-// `fadeSpaces` — the lists (spaces and agents). It sits at the top level because it is one
-// switch: a look that draws each panel as a card of its own slides and fades it, and a look
-// whose panels are rows of the layout shows and hides them at once. The lists take their other
-// differences from it too (a single accent tone, a mark on a group, tighter row metrics), so a
-// layout answers one question about its lists rather than five.
+// `fadeSpaces` — the lists' look switch (spaces and agents): the paper card look claims the
+// footer, draws groups in one accent tone with tighter metrics, and has its own padding.
+// Both looks slide/fade the spaces and media panels through the shell animator; this flag
+// only selects those list-specific styling/protocol differences.
 const LOOKS = {
   plain: {
     fadeSpaces: false,

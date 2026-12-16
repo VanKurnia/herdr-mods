@@ -34,9 +34,8 @@ const rowButton = (t, id, glyph, tip, on, color = t.dim) => h_flex().id(id).size
   .child(svg(`mods/shell/icons/${glyph}.svg`).size(12));
 // A runner row's key, read by the row itself and by its card's hover union.
 const runnerKey = (rec) => `runner-${rec.id}`;
-// The fade a look with `fadeSpaces` puts on this panel: the brand slides the block's height
-// when it is switched off and on, so the panels below follow instead of jumping, and the panel
-// fades on the same clock while it goes. One tick every 33ms redraws only while that is in flight.
+// The panel's own fade clock: both looks slide this block's height on the brand's 200ms
+// ease-out clock, while the panel fades and slides on this matching clock only in flight.
 const FADE_MS = 200;
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
@@ -77,12 +76,13 @@ export default class Spaces {
     this.pointed_on = { section: false, header: false, list: false };
     this.fades = new FadeBank();
     this.machines = [];
-    // The panel's own fade, and the height it rests at while a slide has it (see syncFade and
-    // the footer's height protocol in chrome.js). A look that does not fade keeps 1 and never
-    // reports, so the clock below is the only cost it pays.
-    this.fade = 1;
-    this.fadeTarget = 1;
-    this.fadeFrom = 1;
+    // The panel's own fade and resting height (see syncFade and the footer's height protocol
+    // in chrome.js). Both looks use them; ticks start on demand while a slide is in flight.
+    const req = shared(ANIM);
+    const entering = Boolean(req && req.id === "spaces" && req.to > 0 && req.from < req.to);
+    this.fade = entering ? 0 : 1;
+    this.fadeTarget = entering ? 0 : 1;
+    this.fadeFrom = this.fade;
     this.fadeAt = 0;
     this.fadeTimer = null;
     this.restH = Math.max(0, Math.round(shared(SPACES_H) ?? 0)); // the panel's resting height in logical px

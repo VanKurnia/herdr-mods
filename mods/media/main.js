@@ -124,9 +124,11 @@ export default class Media extends View {
     this.animated = Boolean(props()?.block);
     this.sliding = false;
     this.restH = REST_H; // the box height at rest, in logical px (measured once laid out)
-    this.fade = 1; // 0..1, from the panel's own 200ms clock
-    this.fadeTarget = undefined;
-    this.fadeFrom = 1;
+    const req = shared("shell.anim");
+    const entering = Boolean(req && req.id === props()?.block && req.to > 0 && req.from < req.to);
+    this.fade = entering ? 0 : 1; // 0..1, from the panel's own 200ms clock
+    this.fadeTarget = entering ? 0 : undefined;
+    this.fadeFrom = this.fade;
     this.fadeAt = 0;
     this.fadeTimer = null;
     if (checking()) return;
@@ -141,8 +143,7 @@ export default class Media extends View {
       this.fade = 0;
       this.fadeTarget = 0;
       this.fadeFrom = 0;
-    }
-    if (!this.parked) this.spawnHelper(cx);
+    }    if (!this.parked) this.spawnHelper(cx);
     this.read(cx); // a reload starts on an empty payload; a settled track writes nothing
     cx.timer.every(5000, (cx) => this.alive(cx));
     // "prev" | "toggle" | "next", from the footer's buttons.
