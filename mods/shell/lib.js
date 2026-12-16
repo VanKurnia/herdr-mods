@@ -49,21 +49,42 @@ export const park = (cx, ms) => new Promise((done) => cx.timer.after(ms, done));
 // so nothing needs the sidebar-wide answer. Kept out rather than dead: a write here redraws
 // every copy of the mod, which is the one cost this file exists to keep down.)
 
+const sidebarWidthKey = (name = shared("layout")) => JSON.stringify(["sidebar.width", name]);
+export const sidebarMode = () => (layoutOptions().sidebar_button === "hide" ? "hide" : "rail");
+
 // To the rail (on macOS wide enough for the traffic lights), or back to the width it had.
 export function toggleSidebar() {
   const bar = sidebar();
   if (!bar) return;
+  const key = sidebarWidthKey();
   if (bar.hidden) {
     run("layout.show", { id: "sidebar" });
     return;
   }
   if (narrow()) {
-    run("layout.resize", { id: "sidebar", px: shared("sidebar.width") ?? 268 });
+    run("layout.resize", { id: "sidebar", px: shared(key) ?? 268 });
     return;
   }
-  setShared("sidebar.width", bar.size?.px);
-  if (layoutOptions().sidebar_button === "hide") run("layout.hide", { id: "sidebar" });
+  setShared(key, bar.size?.px);
+  if (sidebarMode() === "hide") run("layout.hide", { id: "sidebar" });
   else run("layout.resize", { id: "sidebar", px: window()?.platform === "macos" ? 76 : 44 });
+}
+
+// Apply an option switch once the render that noticed it has finished.
+export function syncSidebarMode(previous, mode) {
+  const bar = sidebar();
+  if (!bar) return;
+  const width = bar.size?.px ?? 268;
+  const key = sidebarWidthKey();
+  if (mode === "hide" && width < 160 && (previous === "rail" || bar.hidden)) {
+    if (previous === "rail" && !bar.hidden) run("layout.hide", { id: "sidebar" });
+    const remembered = shared(key);
+    run("layout.resize", { id: "sidebar", px: typeof remembered === "number" && remembered >= 160 ? remembered : 268 });
+  } else if (mode === "rail" && previous === "hide" && bar.hidden) {
+    if (width >= 160) setShared(key, width);
+    run("layout.resize", { id: "sidebar", px: window()?.platform === "macos" ? 76 : 44 });
+    run("layout.show", { id: "sidebar" });
+  }
 }
 
 // Space avatars: one strong color per hue, the same wherever a space is drawn.

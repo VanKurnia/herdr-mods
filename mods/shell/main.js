@@ -9,7 +9,8 @@
 // the jump list the same way ({ part: "jump" }).
 
 import { View, div } from "gpui-kit";
-import { props } from "herdr";
+import { checking, props } from "herdr";
+import { sidebarMode, syncSidebarMode } from "./lib.js";
 import Tabs from "./tabs.js";
 import Spaces from "./spaces.js";
 import Agents from "./agents.js";
@@ -26,11 +27,21 @@ const partName = (cfg) => (cfg?.menu ? "agents" : cfg?.part ?? "brand");
 export default class Shell extends View {
   init(_props, cx) {
     this.pick(props(), cx);
+    this.sidebarMode = undefined; // set from the first render; layoutOptions is a render-time read
   }
 
   render(cx) {
     // Props can land after init on a fresh layout.
     if (partName(props()) !== this.name) this.pick(props(), cx);
+    if (this.name === "tabs" && !checking()) {
+      const mode = sidebarMode();
+      if (this.sidebarMode === undefined) this.sidebarMode = mode;
+      else if (mode !== this.sidebarMode) {
+        const previous = this.sidebarMode;
+        this.sidebarMode = mode;
+        cx.timer.after(1, () => syncSidebarMode(previous, mode));
+      }
+    }
     return this.part.render(cx);
   }
 
