@@ -75,6 +75,11 @@ export default class Spaces {
     // the sidebar. See pointAt().
     this.pointed_on = { section: false, header: false, list: false };
     this.fades = new FadeBank();
+    this.rowH = new Map(); // measured card/workspace heights, keyed by layout row id
+    this.layoutRows = []; // rows in list order this render: { key, h?, mb?, ml? }
+    this.indicator = null; // active border rect, tweened between active cards
+    this.indKey = null; // space id the indicator is travelling to
+    this.indTimer = null;
     this.machines = [];
     // The panel's own fade and resting height (see syncFade and the footer's height protocol
     // in chrome.js). Both looks use them; ticks start on demand while a slide is in flight.
@@ -134,6 +139,94 @@ export default class Spaces {
       this.fade = this.fadeTarget;
       this.fadeTimer?.cancel();
       this.fadeTimer = null;
+    }
+    cx.notify();
+  }
+
+  // Row heights arrive from layout once a row is drawn; only cards and saved rows vary.
+  measureRow(key, size, cx) {
+    const h = Math.round(size.height / settings().zoom);
+    if (h <= 0 || this.rowH.get(key) === h) return;
+    this.rowH.set(key, h);
+    cx.notify();
+  }
+
+  activeTarget(activeId) {
+    if (!activeId) return null;
+    let y = 0;
+    for (const row of this.layoutRows) {
+      const h = row.h ?? this.rowH.get(row.key);
+      if (h == null) return null;
+      if (row.key === `space-${activeId}`) return { y, h, ml: row.ml ?? 0 };
+      y += h + (row.mb ?? 0);
+    }
+    return null;
+  }
+
+  // Move the accent outline from the old active card to the new one with an ease-out slide.
+  // Layout changes under the same active card (a git line or runner appearing) follow too.
+  updateIndicator(cx, activeId, collapsed) {
+    if (collapsed || !activeId) {
+      this.indicator = null;
+      this.indKey = null;
+      this.indTimer?.cancel();
+      this.indTimer = null;
+      return;
+    }
+    const target = this.activeTarget(activeId);
+    if (!target) return;
+    if (!this.indicator) {
+      this.indicator = { y: target.y, h: target.h, ml: target.ml, toY: target.y, toH: target.h, toMl: target.ml, fromY: target.y, fromH: target.h, fromMl: target.ml, at: 0 };
+      this.indKey = activeId;
+      return;
+    }
+    const ind = this.indicator;
+    if (this.indKey !== activeId) {
+      this.indicator = {
+        y: ind.y, h: ind.h, ml: ind.ml,
+        fromY: ind.y, fromH: ind.h, fromMl: ind.ml,
+        toY: target.y, toH: target.h, toMl: target.ml,
+        at: Date.now(),
+      };
+      this.indKey = activeId;
+      this.startIndicator(cx);
+      return;
+    }
+    if (Math.abs(ind.toY - target.y) < 0.5 && Math.abs(ind.toH - target.h) < 0.5 && Math.abs(ind.toMl - target.ml) < 0.5) return;
+    ind.fromY = ind.y;
+    ind.fromH = ind.h;
+    ind.fromMl = ind.ml;
+    ind.toY = target.y;
+    ind.toH = target.h;
+    ind.toMl = target.ml;
+    ind.at = Date.now();
+    this.startIndicator(cx);
+  }
+
+  startIndicator(cx) {
+    if (this.indTimer || checking() || !cx) return;
+    this.indTimer = cx.timer.every(16, (cx) => this.indicatorTick(cx));
+  }
+
+  indicatorTick(cx) {
+    const ind = this.indicator;
+    if (!ind || !ind.at) {
+      this.indTimer?.cancel();
+      this.indTimer = null;
+      return;
+    }
+    const p = Math.min(1, (Date.now() - ind.at) / FADE_MS);
+    const eased = 1 - (1 - p) ** 3;
+    ind.y = ind.fromY + (ind.toY - ind.fromY) * eased;
+    ind.h = ind.fromH + (ind.toH - ind.fromH) * eased;
+    ind.ml = ind.fromMl + (ind.toMl - ind.fromMl) * eased;
+    if (p >= 1) {
+      ind.y = ind.toY;
+      ind.h = ind.toH;
+      ind.ml = ind.toMl;
+      ind.at = 0;
+      this.indTimer?.cancel();
+      this.indTimer = null;
     }
     cx.notify();
   }
@@ -399,10 +492,19 @@ export default class Spaces {
     const rows = this.ordered();
     const out = [];
     this.activeAt = -1; // the active space's row, -1 when no drawn row is the active space
+    const push = (node, meta) => {
+      out.push(node);
+      if (!collapsed && meta) this.layoutRows.push(meta);
+    };
     // Runners live inside their space's card, so a row draws itself alone.
     const draw = (r) => {
       if (r.w.active) this.activeAt = out.length;
-      out.push(collapsed ? this.compact(r, t) : this.row(r, t, cx));
+      if (collapsed) {
+        out.push(this.compact(r, t));
+        return;
+      }
+      out.push(this.row(r, t, cx));
+      this.layoutRows.push({ key: `space-${r.w.id}`, mb: 5, ml: r.tree ? 14 : 0 });
     };
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name)])].sort();
     const loading = m => {
@@ -412,7 +514,7 @@ export default class Spaces {
     };
     const loadingRow = m => div().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
-      if (loading(null) && !rows.length) out.push(loadingRow(null));
+      if (loading(null) && !rows.length) push(loadingRow(null), { key: "machine-loading-local", h: 28 });
       else rows.forEach(draw);
       return out;
     }
@@ -440,10 +542,14 @@ export default class Spaces {
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", m ? { machine: m } : {}))
         .child(svg("mods/shell/icons/plus.svg").size(12)).when(!collapsed, el => el.child("New space there"));
-      out.push(head);
+      const mKey = m ?? "local";
+      push(head, { key: `machine-${mKey}`, h: 26 });
       if (folded) continue;
       if (mine.length) mine.forEach(draw);
-      else out.push(loading(m) ? loadingRow(m) : empty);
+      else {
+        const pending = loading(m);
+        push(pending ? loadingRow(m) : empty, { key: `${pending ? "machine-loading" : "machine-new"}-${mKey}`, h: 28 });
+      }
     }
     return out;
   }
@@ -499,12 +605,13 @@ export default class Spaces {
     return v_flex()
       .relative()
       .id(key)
+      .on_size_change((size, cx) => this.measureRow(key, size, cx))
       .mb(5)
       .flex_none()
       // A worktree sits under its checkout, indented, its own card.
       .when(tree, (el) => el.ml(14))
       .border(1)
-      .border_color(w.active ? t.accent : t.border)
+      .border_color(w.active && !this.indicator ? t.accent : t.border)
       .bg(t.chrome + "99")
       .when(this.pressed === i && this.over !== i, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === i && this.pressed !== i, (el) => el.child(
@@ -665,6 +772,7 @@ export default class Spaces {
           .child(rowButton(t, `workspace-forget-${r.id}`, "x", "Forget this workspace", (cx) => { dropRecord(r.id); this.clearHover(cx); }));
         return v_flex()
           .id(key)
+          .on_size_change((size, cx) => this.measureRow(key, size, cx))
           .mb(5).flex_none()
           .border(1).border_color(t.border).bg(t.chrome + "99")
           .hover((s) => s.border_color(t.input))
@@ -679,7 +787,14 @@ export default class Spaces {
               .child(nameLine(t, stored(r), t.muted, hovered, actions, fade, 38).flex_1()),
           );
       })();
-    return [head, ...recs.map(row)];
+    const out = [];
+    if (!collapsed) this.layoutRows.push({ key: "workspace-head", h: 24 });
+    out.push(head);
+    for (const r of recs) {
+      if (!collapsed) this.layoutRows.push({ key: `workspace-${r.id}`, mb: 5 });
+      out.push(row(r));
+    }
+    return out;
   }
 
   // Hover ownership: set on enter and cleared only by the row that owns it. Cards take
@@ -771,6 +886,7 @@ export default class Spaces {
       .tooltip(mode === "all" ? "Showing saved workspaces" : "Showing open spaces")
       .on_click(() => setShared(MODE, mode === "all" ? "active" : "all"))
       .child(svg("mods/shell/icons/layers.svg").size(13));
+    this.layoutRows = [];
     const list = this.grouped(t, collapsed, cx);
     // Reveal the active space only when the active space itself changes. Scrolling or a
     // list reflow must not pull the view back to it.
@@ -779,6 +895,9 @@ export default class Spaces {
       this.revealed = active;
       if (this.activeAt >= 0) this.scroll.scroll_to_item(this.activeAt);
     }
+    const saved = this.savedRows(t, collapsed, cx);
+    this.updateIndicator(cx, active, collapsed);
+    const ind = this.indicator;
     // The panel's fade follows the shared flag the brand sets while it slides this block.
     this.syncFade(cx);
     const anim = shared(ANIM);
@@ -809,11 +928,14 @@ export default class Spaces {
         icon: "mods/shell/icons/monitor.svg",
         right: headerRight,
       })));
-    const listEl = v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+    const listEl = v_flex().flex_1().min_h(0).relative().px(8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
       .on_hover((on, cx) => this.pointAt("list", on, cx))
       .hover(s => s)
       .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; cx.notify(); })
-      .children([...list, ...this.savedRows(t, collapsed, cx)]);
+      .children([...list, ...saved])
+      .when(Boolean(ind), el => el.child(
+        div().absolute().left(8 + Math.round(ind.ml)).right(8).top(Math.round(ind.y)).h(Math.round(ind.h))
+          .border(1).border_color(t.accent)));
     // While this panel is the one sliding, inner is fixed at its resting height and pinned to
     // the growing/shrinking box's bottom edge (the top edge is the base): its content slides down
     // from the top on show and back up on hide. At rest it is a normal flex child so resizes made
