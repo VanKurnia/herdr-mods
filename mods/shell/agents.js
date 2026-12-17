@@ -124,6 +124,7 @@ export default class Agents {
     // header's sort button shows while any of them holds it. See pointAt().
     this.pointed_on = { section: false, header: false, list: false };
     this.fades = new FadeBank();
+    this.rowW = 0; // measured agent card width (logical px), for the active highlight slide
     // Each agent's last state and when it changed (ms), kept across restarts. A damaged value is
     // dropped rather than thrown: losing the ages is cheap, losing the list is not.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
@@ -528,20 +529,32 @@ export default class Agents {
       this.fades.to(`fold:${a.address}`, foldWant ? 1 : 0, cx);
       const foldFade = this.fades.get(`fold:${a.address}`);
       const foldW = 17 + (folded ? 3 + String(subs.length).length * 6 : 0);
+      // The active card's highlight grows in from the left and collapses back to the left
+      // while fading, so switching agents closes one highlight as the other opens.
+      this.fades.to(`focus:${a.address}`, a.focused ? 1 : 0, cx);
+      const focusFade = this.fades.get(`focus:${a.address}`);
+      const focusW = Math.round((this.rowW || 0) * focusFade);
       // The card on one line: the space's spine, the program's mark, the name, and at the
       // right whatever the row can say about it. Square on the left so the spine meets the
       // fill edge to edge; rounded on the right.
       return h_flex()
+        .relative()
         .id(`ag-${a.address}`)
         .flex_none()
         .h(30)
+        .on_size_change((size, cx) => {
+          const w = Math.round(size.width / settings().zoom);
+          if (w > 0 && this.rowW !== w) {
+            this.rowW = w;
+            cx.notify();
+          }
+        })
         // A move over any row says the pointer is above the footer panel — the rows are the
         // deepest hit element, so this list's own handler never sees these moves.
         .when(paper, (el) => el.on_mouse_move(() => { if (shared(FOOTER) === true) setShared(FOOTER, false); }))
         .rounded_r(9)
         .overflow_hidden()
         .cursor_pointer()
-        .when(a.focused, (el) => el.bg(t.selected))
         .when(!a.focused, (el) => el.hover((s) => s.bg(t.hover)))
         .on_hover((on, cx) => {
           if (on) this.hovered = a.address;
@@ -550,6 +563,8 @@ export default class Agents {
         })
         .on_click(() => run("pane.focus", { pane: a.pane }))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(a.address); })
+        .when(focusW > 0 && focusFade > 0, (el) => el.child(
+          div().absolute().left(0).top(0).bottom(0).w(focusW).opacity(focusFade).rounded_r(9).bg(t.selected)))
         .child(spineBar(spine, 1))
         .child(
           h_flex()
