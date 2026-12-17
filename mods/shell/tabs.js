@@ -115,6 +115,14 @@ const waveShape = (values, peak) => {
 export default class Tabs {
   init(_props, cx) {
     this.pressed = null;
+    // Per-tab open/close slide+fade: measured natural width, 0..1 progress, and the last
+    // snapshot of a tab that closed (so it can finish sliding out). A space switch snaps.
+    this.tabW = new Map();
+    this.tabAnim = new Map(); // id -> { o, from, to, at, waiting? }
+    this.tabSnap = new Map(); // id -> { c, program, name } for live and closing tabs
+    this.tabOrder = [];
+    this.tabSpace = undefined;
+    this.tabTimer = null;
     this.onBar = false; // the pointer is on the tab bar, so its buttons fade in
     this.barTools = false; // the buttons stay mounted while fading in or out
     this.toolsFade = 0; // 0..1 button opacity and width
@@ -340,6 +348,57 @@ export default class Tabs {
     });
   }
 
+  measureTab(id, size, cx) {
+    const w = Math.round(size.width / settings().zoom);
+    if (w > 0 && this.tabW.get(id) !== w) {
+      this.tabW.set(id, w);
+      cx.notify();
+    }
+    const e = this.tabAnim.get(id);
+    if (e?.waiting && w > 0) {
+      e.waiting = false;
+      e.o = 0;
+      e.from = 0;
+      e.to = 1;
+      e.at = Date.now();
+      this.startTabTimer(cx);
+    }
+  }
+
+  startTabTimer(cx) {
+    if (this.tabTimer || checking() || !cx) return;
+    this.tabTimer = cx.timer.every(FADE_STEP, (cx) => this.tabTick(cx));
+  }
+
+  dropTab(id) {
+    this.tabAnim.delete(id);
+    this.tabW.delete(id);
+    this.tabSnap.delete(id);
+  }
+
+  tabTick(cx) {
+    const now = Date.now();
+    let active = false;
+    let changed = false;
+    for (const [id, e] of [...this.tabAnim]) {
+      if (!e.at || e.o === e.to) continue;
+      const p = Math.min(1, (now - e.at) / FADE_MS);
+      const eased = 1 - (1 - p) ** 3;
+      e.o = p >= 1 ? e.to : e.from + (e.to - e.from) * eased;
+      changed = true;
+      if (p >= 1) {
+        if (e.to === 0) this.dropTab(id);
+        continue;
+      }
+      active = true;
+    }
+    if (changed) cx.notify();
+    if (!active) {
+      this.tabTimer?.cancel();
+      this.tabTimer = null;
+    }
+  }
+
   // The pointer arriving on the bar, or leaving it.
   hover(on, cx) {
     if (on === this.onBar) return;
@@ -364,6 +423,60 @@ export default class Tabs {
     // a space switch can change one without the other.
     const active = shown.findIndex((c) => c.active);
     const ps = panes();
+    const spaceId = space?.id ?? null;
+    const liveIds = new Set(shown.map((c) => c.id));
+    const infoOf = (c) => {
+      const program = ps.find(p => p.tab === c.id && p.program?.agent)?.program ?? ps.find(p => p.tab === c.id)?.program;
+      const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
+      return { c, program, name };
+    };
+    // Seed a space's tabs at rest; a new tab enters from zero width and a closed one keeps
+    // its last snapshot as a shrinking, fading ghost until the clock finishes it.
+    if (spaceId !== this.tabSpace) {
+      this.tabSpace = spaceId;
+      this.tabOrder = shown.map((c) => c.id);
+      this.tabSnap.clear();
+      this.tabAnim.clear();
+      this.tabW.clear();
+      this.tabTimer?.cancel();
+      this.tabTimer = null;
+      for (const c of shown) {
+        this.tabSnap.set(c.id, infoOf(c));
+        this.tabAnim.set(c.id, { o: 1, from: 1, to: 1, at: 0 });
+      }
+    } else {
+      const prevOrder = [...this.tabOrder];
+      for (const c of shown) this.tabSnap.set(c.id, infoOf(c));
+      for (const c of shown) {
+        if (!prevOrder.includes(c.id)) {
+          this.tabAnim.set(c.id, { o: 0, from: 0, to: 1, at: 0, waiting: true });
+          continue;
+        }
+        const e = this.tabAnim.get(c.id);
+        if (!e) this.tabAnim.set(c.id, { o: 1, from: 1, to: 1, at: 0 });
+        else if (e.to === 0) {
+          e.from = e.o;
+          e.to = 1;
+          e.at = Date.now();
+          e.waiting = false;
+          this.startTabTimer(cx);
+        }
+      }
+      for (const id of prevOrder) {
+        if (liveIds.has(id)) continue;
+        const e = this.tabAnim.get(id);
+        if (!e || e.to === 0) continue;
+        e.from = e.o;
+        e.to = 0;
+        e.at = Date.now();
+        e.waiting = false;
+        this.startTabTimer(cx);
+      }
+      const ghosts = prevOrder.map((id, i) => ({ id, i })).filter((g) => !liveIds.has(g.id) && this.tabAnim.has(g.id));
+      const nextOrder = shown.map((c) => c.id);
+      for (const g of ghosts) nextOrder.splice(Math.min(g.i, nextOrder.length), 0, g.id);
+      this.tabOrder = nextOrder;
+    }
     // Square hover blocks, full bar height, like the tabs beside them: the width
     // follows the height, so the block stays square whatever the bar's height is.
     const button = (id, label, action) => div().id(id).aspect_square().h_full().flex_none().flex().items_center().justify_center().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -372,26 +485,36 @@ export default class Tabs {
       .when(atEnd, el => el.justify_end())
       .w(Math.round(TOOL_W * this.toolsFade)).overflow_hidden().opacity(this.toolsFade)
       .child(button(id, label, action));
-    const item = (c, i) => {
-      const program = ps.find(p => p.tab === c.id && p.program?.agent)?.program ?? ps.find(p => p.tab === c.id)?.program;
-      const name = /^tb\d+$/.test(c.name) ? program?.name ?? "Terminal" : c.name;
+    const item = (info, i, ghost) => {
+      const { c, program, name } = info;
       // Only the bottom edge is emphasised: every tab reserves the same 2px, transparent
       // while idle, so switching never moves a label.
-      return h_flex().id(`tab-${c.id}`).h_full().px(10).gap(7).items_center().flex_none().text_size(12.8)
+      const tabNode = h_flex().id(`tab-${c.id}`).h_full().px(10).gap(7).items_center().flex_none().text_size(12.8)
         .border_b(2).border_color(c.active ? t.accent : "#00000000")
         .bg(c.active ? t.raised : "#00000000").text_color(c.active ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
-        .on_mouse_up("left", () => {
-          const from = this.pressed; this.pressed = null;
-          if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
-          else run("tab.select", { id: c.id });
-        })
-        .on_mouse_down("right", () => openOverlay({ mod: OVERLAYS.tabMenu, kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }))
+        .on_size_change((size, cx) => this.measureTab(c.id, size, cx))
+        .when(!ghost, (el) => el
+          .hover(s => s.bg(t.hover))
+          .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+          .on_mouse_up("left", () => {
+            const from = this.pressed; this.pressed = null;
+            if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
+            else run("tab.select", { id: c.id });
+          })
+          .on_mouse_down("right", () => openOverlay({ mod: OVERLAYS.tabMenu, kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } })))
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/shell/icons/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])));
+      const anim = this.tabAnim.get(c.id);
+      const o = anim ? anim.o : 1;
+      const fullW = this.tabW.get(c.id);
+      if (!ghost && anim?.waiting) {
+        return div().id(`tab-slot-${c.id}`).h_full().flex_none().flex().items_center().overflow_x_hidden().w(0).opacity(0).child(tabNode);
+      }
+      if (fullW === undefined) return ghost ? null : tabNode;
+      return div().id(`tab-slot-${c.id}`).h_full().flex_none().flex().items_center().overflow_x_hidden()
+        .w(Math.max(0, Math.round(fullW * o))).opacity(o).child(tabNode);
     };
     const w = window(), bar = sidebar(), lights = layout()?.traffic_lights;
     // macOS draws its traffic lights over the bar, so the tabs leave them room.
@@ -469,7 +592,14 @@ export default class Tabs {
       .on_scroll_wheel(e => this.wheel(e))
       .when(Boolean(bar?.hidden), (el) => el.child(button("restore-sidebar", svg("mods/shell/icons/sidebar.svg").size(15), toggleSidebar)))
       .child(h_flex().id("tab-strip").flex_none().h_full().items_center()
-        .children(shown.map(item)))
+        .children(this.tabOrder.flatMap((id) => {
+          const info = this.tabSnap.get(id);
+          if (!info) return [];
+          const ghost = !liveIds.has(id);
+          const i = ghost ? -1 : shown.findIndex((c) => c.id === id);
+          const node = item(info, i, ghost);
+          return node ? [node] : [];
+        })))
       .when(this.barTools, el => el.child(tool("tab-new", "+", () => openOverlay({ mod: OVERLAYS.newTab, kind: "popup", width: 250, height: 512 }))))
       .child(wave ?? div().flex_1())
       .when(this.barTools && Boolean(w?.buttons), el => el.child(tool("close-window", closeIcon, () => run("window.close"), true)));
