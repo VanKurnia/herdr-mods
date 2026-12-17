@@ -158,7 +158,6 @@ export default class Tabs {
           await park(cx, 2000);
           continue;
         }
-
         // Armed before the read, so a write that lands while speedtail runs is still seen.
         if (!watch) {
           try {

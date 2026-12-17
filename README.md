@@ -40,6 +40,17 @@ git clone https://github.com/VanKurnia/herdr-mods
 cp -r herdr-mods/mods/* ~/.config/herdr-app/mods/
 ```
 
+Or let the repo do it: `tools/install-into-live.ps1` reads the same `sync.json` the sync tool reads and
+copies each repo's owned paths into the live home — the mirror of `sync-from-live.ps1`, for a fresh
+machine or a checkout. `-DryRun` lists, `-Repo <name>` limits it to one repo; it never deletes, and it
+seeds a missing `mods-config/shell.json` from its template.
+
+```sh
+cp sync.example.json sync.json          # then set each repo's "path"
+pwsh -File tools/install-into-live.ps1 -DryRun
+pwsh -File tools/install-into-live.ps1
+```
+
 Each mod keeps its settings in `~/.config/herdr-app/mods-config/<mod>.json`. Those files are per
 machine and are not in this repo: `mods-config/` here carries one `*.example.json` for the two mods
 whose settings are theirs (`floating-gif`, `herdr-media-pywal`). The brand template,
