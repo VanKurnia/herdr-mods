@@ -1,0 +1,6 @@
+{
+  "agents": {
+    "Pi": { "dir": "~/.pi/agent/sessions/--<cwd>--" },
+    "PiG": { "dir": "~/.pig/agent/sessions/--<cwd>--" }
+  }
+}

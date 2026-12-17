@@ -12,7 +12,7 @@ folder name, and the mod has to be installed in the Herdr home for that name to 
 
 | Mod | What it does |
 |---|---|
-| `shell` | the window chrome, nine parts in one folder: brand row, spaces list, agents list, tab bar (`tabs.js`, with its tok/s band — the fixed-length `SLOTS`/`BUCKET_MS` slices fed by `speedtail.js` from pi's own session log), footer, the jump list, the runner form, the space menu and the icon picker. Every part takes a look by name — `look: "plain"` or `"paper"` — so one folder draws two layouts |
+| `shell` | the window chrome, nine parts in one folder: brand row, spaces list, agents list, tab bar (`tabs.js`, with its tok/s band — the fixed-length `SLOTS`/`BUCKET_MS` slices fed by `speedtail.js` from a pi-family agent's own session log, whose folders come from `config.json` in the mod), footer, the jump list, the runner form, the space menu and the icon picker. Every part takes a look by name — `look: "plain"` or `"paper"` — so one folder draws two layouts |
 | `tabbar` | the manga tab strip: a card per tab on its own hard-offset block, a close button per tab on hover, drag-anywhere strip scrolling with a popup listing the tabs scrolled out of view, `+`, a window-close button where the system draws no window buttons, a restore-sidebar button that follows `sidebar_button`'s rail/hide, each space's remembered Files/Changes panel, and its own `preview.svg` |
 | `panehead` | a pane's header: program icon, agent name or terminal title, folder, branch, status, and split / zoom / close on hover — the `plain` look carries the Pi-Changes button, the `paper` one takes the program's own background |
 | `media` | the now-playing row: cover art, title, artist, a live spectrum; publishes what plays for other mods |
@@ -38,6 +38,17 @@ linked mod silently fail to load.
 ```sh
 git clone https://github.com/VanKurnia/herdr-mods
 cp -r herdr-mods/mods/* ~/.config/herdr-app/mods/
+```
+
+Or let the repo do it: `tools/install-into-live.ps1` reads the same `sync.json` the sync tool reads and
+copies each repo's owned paths into the live home — the mirror of `sync-from-live.ps1`, for a fresh
+machine or a checkout. `-DryRun` lists, `-Repo <name>` limits it to one repo; it never deletes, and it
+seeds a missing `mods-config/shell.json` from its template.
+
+```sh
+cp sync.example.json sync.json          # then set each repo's "path"
+pwsh -File tools/install-into-live.ps1 -DryRun
+pwsh -File tools/install-into-live.ps1
 ```
 
 Each mod keeps its settings in `~/.config/herdr-app/mods-config/<mod>.json`. Those files are per
