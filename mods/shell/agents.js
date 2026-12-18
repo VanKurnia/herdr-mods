@@ -309,20 +309,34 @@ export default class Agents {
     if (shared(FOOTER) === true) setShared(FOOTER, false);
   }
 
-  subRow(t, s, shown, compact, spine) {
+  subRow(t, s, shown, compact, spine, cx) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
     const on = k.address === shown;
+    // The same fade the agent cards use: the highlight grows in from the left on the row's own
+    // clock, so crossing from one helper to the next fades the last one out under the new one.
+    const hot = this.hovered === k.address;
+    this.fades.to(`hover:${k.address}`, hot ? 1 : 0, cx);
+    const hoverFade = this.fades.get(`hover:${k.address}`);
+    const hoverW = Math.round((this.rowW || 0) * hoverFade);
     return h_flex()
+      .relative()
       .id(`sub-${k.address}`)
       .rounded_r(9)
       .h(26)
       .flex_none()
       .when(on, (el) => el.bg(t.raised))
-      .hover((s) => s.bg(t.hover))
+      .hover((s) => s)
+      .on_hover((over, cx) => {
+        if (over) this.hovered = k.address;
+        else if (this.hovered === k.address) this.hovered = null;
+        cx.notify();
+      })
       .on_click(() => this.open(k.address))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(k.address); })
+      .when(hoverW > 0 && hoverFade > 0, (el) => el.child(
+        div().absolute().left(0).top(0).bottom(0).w(hoverW).opacity(hoverFade).rounded_r(9).bg(t.hover)))
       // Quieter than the row it hangs under, and on the same edge, so the colour runs straight
       // down a space's agents.
       .child(spineBar(spine, 0.4))
@@ -499,6 +513,11 @@ export default class Agents {
       const idle = a.status === "idle" && !a.focused;
       const isPinned = a.pinned;
       const hot = this.hovered === a.address;
+      // An unfocused card's hover highlight follows the selected card's slide: the width comes in
+      // from the left with the fade, then collapses back the same way when the pointer leaves.
+      this.fades.to(`hover:${a.address}`, !a.focused && hot ? 1 : 0, cx);
+      const hoverFade = this.fades.get(`hover:${a.address}`);
+      const hoverW = Math.round((this.rowW || 0) * hoverFade);
       const tool = (key, glyph, tip, action) => div()
         .id(`${key}-${a.address}`)
         .flex_none()
@@ -555,7 +574,7 @@ export default class Agents {
         .rounded_r(9)
         .overflow_hidden()
         .cursor_pointer()
-        .when(!a.focused, (el) => el.hover((s) => s.bg(t.hover)))
+        .hover((s) => s)
         .on_hover((on, cx) => {
           if (on) this.hovered = a.address;
           else if (this.hovered === a.address) this.hovered = null;
@@ -563,6 +582,8 @@ export default class Agents {
         })
         .on_click(() => run("pane.focus", { pane: a.pane }))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(a.address); })
+        .when(hoverW > 0 && hoverFade > 0, (el) => el.child(
+          div().absolute().left(0).top(0).bottom(0).w(hoverW).opacity(hoverFade).rounded_r(9).bg(t.hover)))
         .when(focusW > 0 && focusFade > 0, (el) => el.child(
           div().absolute().left(0).top(0).bottom(0).w(focusW).opacity(focusFade).rounded_r(9).bg(t.selected)))
         .child(spineBar(spine, 1))
@@ -717,7 +738,7 @@ export default class Agents {
       // A parent's helpers fold under it on their own clock, nested inside the group's.
       const kidP = subs.length ? foldAmount(`kid:${a.address}`, !folded) : 1;
       for (const s of subs) {
-        const box = foldBox(this.subRow(t, s, shown, byPriority, spine), 26, grpP * kidP);
+        const box = foldBox(this.subRow(t, s, shown, byPriority, spine, cx), 26, grpP * kidP);
         if (!box) continue;
         if (at < 0 && s.t.address === shown) at = rows.length;
         rows.push(box);
