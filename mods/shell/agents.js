@@ -5,7 +5,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, settings, layoutOptions } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, settings, layoutOptions, checking } from "herdr";
 import { hidden, narrow, icon, menuCard, spaceColors, spaceFill, sectionTitle, treeLines, findBlock, FadeBank } from "./lib.js";
 import { armed } from "./links.js";
 import { lookOf } from "./looks.js";
@@ -682,25 +682,52 @@ export default class Agents {
     };
     const rows = [];
     let at = -1; // the row the focused agent itself stands on — a sub-agent has one of its own
-    const add = (a, i) => {
+    // A fold's slide: the bank's 200ms ease-out clock drives a 0..1 fraction, first sight settling
+    // straight at the target so a launch or a new group never plays its rows in.
+    const foldAmount = (key, open) => {
+      const target = open ? 1 : 0;
+      if (!this.fades.target.has(key)) this.fades.snap(key, target);
+      this.fades.to(key, target, cx);
+      return checking() ? target : this.fades.get(key);
+    };
+    // One row at its fold's height and opacity: the clip shrinks to nothing while the row fades,
+    // and the rows after it slide up after it. Gone at the end of a close, so no wrapper stays.
+    const foldBox = (node, h, p) =>
+      p <= 0.001 ? null
+        : div().h(Math.round(h * p)).flex_none().overflow_hidden()
+          .when(p < 1, (el) => el.opacity(p))
+          .child(node);
+    const add = (a, i, grpP) => {
       const subs = collapsed ? [] : this.tree(kidsOf, a.address);
       const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
       const folded = !forced && (choices[a.address] ?? helpersFolded);
       // A space's own colour, on the row and, dimmer, on the sub-agents under it — or, in a look
       // that draws one accent through the list, that same accent (see the header's tone).
       const spine = paper ? t.accent : spaceFill(t, { id: a.space });
-      if (at < 0 && a.address === shown) at = rows.length;
-      rows.push(row(a, i, subs, spine, folded, forced));
-      if (folded) return;
+      if (collapsed) {
+        if (at < 0 && a.address === shown) at = rows.length;
+        rows.push(row(a, i, subs, spine, folded, forced));
+        return;
+      }
+      const own = foldBox(row(a, i, subs, spine, folded, forced), 30, grpP);
+      if (own) {
+        if (at < 0 && a.address === shown) at = rows.length;
+        rows.push(own);
+      }
+      // A parent's helpers fold under it on their own clock, nested inside the group's.
+      const kidP = subs.length ? foldAmount(`kid:${a.address}`, !folded) : 1;
       for (const s of subs) {
+        const box = foldBox(this.subRow(t, s, shown, byPriority, spine), 26, grpP * kidP);
+        if (!box) continue;
         if (at < 0 && s.t.address === shown) at = rows.length;
-        rows.push(this.subRow(t, s, shown, byPriority, spine));
+        rows.push(box);
       }
     };
-    if (collapsed) list.forEach(add);
+    if (collapsed) list.forEach((a, i) => add(a, i, 1));
     else for (const g of groups) {
       rows.push(header(g));
-      if (!this.folded.has(g.id)) g.members.forEach(add);
+      const grpP = foldAmount(`grp:${g.id}`, !this.folded.has(g.id));
+      g.members.forEach((a, i) => add(a, i, grpP));
     }
     if (at >= 0 && at !== this.scrolled) {
       this.scrolled = at;

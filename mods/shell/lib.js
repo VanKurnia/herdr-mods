@@ -212,7 +212,7 @@ export const sectionTitle = (t, { label, icon, tone = t.dim, right }) => h_flex(
 // One 200ms fade bank per mod copy: keys are small ids, values 0..1. A single 16ms
 // clock starts only while a value is moving, then cancels itself, so hidden and idle
 // sidebars pay no redraws. Call `to` from render for whatever the pointer decides; draw
-// a key's opacity/width with `get`.
+// a key's opacity/width/height with `get`.
 export class FadeBank {
   constructor() {
     this.value = new Map();
@@ -224,6 +224,15 @@ export class FadeBank {
   }
   get(key) {
     return this.value.get(key) ?? 0;
+  }
+  // A key's first state, placed straight at its value: a list starting open must not play
+  // that as an animation. Keys a caller only ever sees at a target still use `to`.
+  snap(key, value) {
+    this.value.set(key, value);
+    this.target.set(key, value);
+    this.from.set(key, value);
+    this.seen.set(key, Date.now());
+    this.at.delete(key);
   }
   // Drop keys no longer rendered: removed spaces/agents leave their last 0..1 value behind.
   pruneInactive(now) {
@@ -265,7 +274,8 @@ export class FadeBank {
         if (at === undefined) continue;
         const from = this.from.get(k) ?? 0;
         const p = Math.min(1, (now - at) / 200);
-        this.value.set(k, p >= 1 ? target : from + (target - from) * p);
+        const eased = 1 - (1 - p) ** 3;
+        this.value.set(k, p >= 1 ? target : from + (target - from) * eased);
         if (p >= 1) this.at.delete(k);
         changed = true;
       }
