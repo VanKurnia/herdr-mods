@@ -517,11 +517,13 @@ export default class Agents {
       const idle = a.status === "idle" && !a.focused;
       const isPinned = a.pinned;
       const hot = this.hovered === a.address;
-      // An unfocused card's hover highlight follows the selected card's slide: the width comes in
-      // from the left with the fade, then collapses back the same way when the pointer leaves.
-      this.fades.to(`hover:${a.address}`, !a.focused && hot ? 1 : 0, cx, SLIDE_MS);
-      const hoverFade = this.fades.get(`hover:${a.address}`);
-      const hoverW = Math.round((this.rowW || 0) * hoverFade);
+      // One highlight per card: the pointer and the keyboard's active card light the same shape,
+      // so clicking a hovered card only changes its colour — never a second slide laid over the
+      // one already in place. Leaving the pointer or losing focus collapses it the same way.
+      this.fades.to(`card:${a.address}`, a.focused || hot ? 1 : 0, cx, SLIDE_MS);
+      const cardFade = this.fades.get(`card:${a.address}`);
+      const cardW = Math.round((this.rowW || 0) * cardFade);
+      const cardColor = a.focused ? t.selected : t.hover;
       const tool = (key, glyph, tip, action) => div()
         .id(`${key}-${a.address}`)
         .flex_none()
@@ -552,11 +554,6 @@ export default class Agents {
       this.fades.to(`fold:${a.address}`, foldWant ? 1 : 0, cx);
       const foldFade = this.fades.get(`fold:${a.address}`);
       const foldW = 17 + (folded ? 3 + String(subs.length).length * 6 : 0);
-      // The active card's highlight grows in from the left and collapses back to the left
-      // while fading, so switching agents closes one highlight as the other opens.
-      this.fades.to(`focus:${a.address}`, a.focused ? 1 : 0, cx, SLIDE_MS);
-      const focusFade = this.fades.get(`focus:${a.address}`);
-      const focusW = Math.round((this.rowW || 0) * focusFade);
       // The card on one line: the space's spine, the program's mark, the name, and at the
       // right whatever the row can say about it. Square on the left so the spine meets the
       // fill edge to edge; rounded on the right.
@@ -586,10 +583,8 @@ export default class Agents {
         })
         .on_click(() => run("pane.focus", { pane: a.pane }))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(a.address); })
-        .when(hoverW > 0 && hoverFade > 0, (el) => el.child(
-          div().absolute().left(0).top(0).bottom(0).w(hoverW).opacity(hoverFade).rounded_r(9).bg(t.hover)))
-        .when(focusW > 0 && focusFade > 0, (el) => el.child(
-          div().absolute().left(0).top(0).bottom(0).w(focusW).opacity(focusFade).rounded_r(9).bg(t.selected)))
+        .when(cardW > 0 && cardFade > 0, (el) => el.child(
+          div().absolute().left(0).top(0).bottom(0).w(cardW).opacity(cardFade).rounded_r(9).bg(cardColor)))
         .child(spineBar(spine, 1))
         .child(
           h_flex()
