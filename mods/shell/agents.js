@@ -73,6 +73,9 @@ const ownTitle = (address) => {
   return a?.title || a?.tab_name || term?.name || term?.template || address;
 };
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
+// The card highlights move at half the fade bank's usual pace, so a pointer crossing rows and the
+// active mark moving between cards read as a slide rather than a snap.
+const SLIDE_MS = 400;
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
 
 function duration(ms) {
@@ -314,10 +317,11 @@ export default class Agents {
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
     const on = k.address === shown;
-    // The same fade the agent cards use: the highlight grows in from the left on the row's own
-    // clock, so crossing from one helper to the next fades the last one out under the new one.
+    // The same fade the agent cards use, run at the cards' slower pace: the highlight grows in
+    // from the left on the row's own clock, so crossing from one helper to the next fades the
+    // last one out under the new one.
     const hot = this.hovered === k.address;
-    this.fades.to(`hover:${k.address}`, hot ? 1 : 0, cx);
+    this.fades.to(`hover:${k.address}`, hot ? 1 : 0, cx, SLIDE_MS);
     const hoverFade = this.fades.get(`hover:${k.address}`);
     const hoverW = Math.round((this.rowW || 0) * hoverFade);
     return h_flex()
@@ -515,7 +519,7 @@ export default class Agents {
       const hot = this.hovered === a.address;
       // An unfocused card's hover highlight follows the selected card's slide: the width comes in
       // from the left with the fade, then collapses back the same way when the pointer leaves.
-      this.fades.to(`hover:${a.address}`, !a.focused && hot ? 1 : 0, cx);
+      this.fades.to(`hover:${a.address}`, !a.focused && hot ? 1 : 0, cx, SLIDE_MS);
       const hoverFade = this.fades.get(`hover:${a.address}`);
       const hoverW = Math.round((this.rowW || 0) * hoverFade);
       const tool = (key, glyph, tip, action) => div()
@@ -550,7 +554,7 @@ export default class Agents {
       const foldW = 17 + (folded ? 3 + String(subs.length).length * 6 : 0);
       // The active card's highlight grows in from the left and collapses back to the left
       // while fading, so switching agents closes one highlight as the other opens.
-      this.fades.to(`focus:${a.address}`, a.focused ? 1 : 0, cx);
+      this.fades.to(`focus:${a.address}`, a.focused ? 1 : 0, cx, SLIDE_MS);
       const focusFade = this.fades.get(`focus:${a.address}`);
       const focusW = Math.round((this.rowW || 0) * focusFade);
       // The card on one line: the space's spine, the program's mark, the name, and at the

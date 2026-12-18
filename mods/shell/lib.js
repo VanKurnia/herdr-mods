@@ -209,10 +209,11 @@ export const sectionTitle = (t, { label, icon, tone = t.dim, right }) => h_flex(
     .child(div().flex_1().min_w(12).h(1).bg(tone + "55")))
   .when(Boolean(right), (el) => el.child(right));
 
-// One 200ms fade bank per mod copy: keys are small ids, values 0..1. A single 16ms
+// One fade bank per mod copy: keys are small ids, values 0..1. A single 16ms
 // clock starts only while a value is moving, then cancels itself, so hidden and idle
 // sidebars pay no redraws. Call `to` from render for whatever the pointer decides; draw
-// a key's opacity/width/height with `get`.
+// a key's opacity/width/height with `get`. Each key moves over 200ms unless `to` is given
+// another duration.
 export class FadeBank {
   constructor() {
     this.value = new Map();
@@ -220,6 +221,7 @@ export class FadeBank {
     this.from = new Map();
     this.at = new Map();
     this.seen = new Map();
+    this.ms = new Map();
     this.timer = null;
   }
   get(key) {
@@ -244,13 +246,15 @@ export class FadeBank {
         this.value.delete(key);
         this.from.delete(key);
         this.seen.delete(key);
+        this.ms.delete(key);
       }
     }
   }
-  to(key, target, cx) {
+  to(key, target, cx, ms = 200) {
     if (checking() || !cx) return;
     const now = Date.now();
     this.seen.set(key, now);
+    if (this.ms.get(key) !== ms) this.ms.set(key, ms);
     if (this.target.get(key) === target) {
       this.pruneInactive(now);
       return;
@@ -273,7 +277,7 @@ export class FadeBank {
         const at = this.at.get(k);
         if (at === undefined) continue;
         const from = this.from.get(k) ?? 0;
-        const p = Math.min(1, (now - at) / 200);
+        const p = Math.min(1, (now - at) / (this.ms.get(k) ?? 200));
         const eased = 1 - (1 - p) ** 3;
         this.value.set(k, p >= 1 ? target : from + (target - from) * eased);
         if (p >= 1) this.at.delete(k);
